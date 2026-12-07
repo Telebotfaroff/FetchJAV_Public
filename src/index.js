@@ -102,7 +102,7 @@ async function downloadAndDeliver(ctx, taskId) {
     "\n⏳ Waiting for a download worker…",
     { parse_mode: "HTML" }
   );
-  const state = { cancelled: false, handle: null };
+  const state = { chatId: ctx.chat.id, cancelled: false, handle: null };
   activeDownloads.set(taskId, state);
 
   downloadQueue.add(async () => {
