@@ -62,11 +62,19 @@ pip install -r requirements-wzgram.txt
 npm start
 ```
 
-## Google Colab downloader
+## Google Colab · Telegram bot
 
-[![Open in Google Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Telebotfaroff/FetchJAV_Public/blob/main/FetchJAV_Colab.ipynb)
+[![Run Telegram Bot in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Telebotfaroff/FetchJAV_Public/blob/telegram-bot/FetchJAV_Telegram_Colab.ipynb)
 
-Open the [FetchJAV Colab notebook](https://github.com/Telebotfaroff/FetchJAV_Public/blob/main/FetchJAV_Colab.ipynb) to run the headless downloader interactively. Enable Google Drive output in its configuration cell for persistent downloads.
+Open the [Telegram bot Colab notebook](https://colab.research.google.com/github/Telebotfaroff/FetchJAV_Public/blob/telegram-bot/FetchJAV_Telegram_Colab.ipynb). It installs Node.js 22, FFmpeg, the FetchJAV Python dependencies and WZGram, then securely prompts for the GitHub token used to access the private database. Existing Telegram credentials are loaded from the private database using their existing key names.
+
+Keep the Colab runtime connected while the bot is running. Colab is suitable for testing, not guaranteed 24/7 hosting.
+
+## Google Colab · Headless downloader
+
+[![Open downloader in Google Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Telebotfaroff/FetchJAV_Public/blob/main/FetchJAV_Colab.ipynb)
+
+The original headless downloader notebook remains on the `main` branch.
 
 ## Current verified sources
 
