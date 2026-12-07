@@ -6,9 +6,15 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { runFetchJav } from "./services/fetchjav.js";
 import { WzgramUploader } from "./services/wzgram.js";
+import { GitHubStore, identifyVideo } from "./services/github-store.js";
+import { applyPrivateConfig } from "./services/config.js";
+
+const store = new GitHubStore();
+const privateConfig = await store.loadConfig();
+applyPrivateConfig(privateConfig);
 
 for (const key of ["BOT_TOKEN", "API_ID", "API_HASH"]) {
-  if (!process.env[key]) throw new Error("Missing environment variable: " + key);
+  if (!process.env[key]) throw new Error("Missing configuration value: " + key);
 }
 
 const bot = new Bot(process.env.BOT_TOKEN);
@@ -18,7 +24,7 @@ const downloadQueue = new PQueue({ concurrency: clamp(process.env.DOWNLOAD_WORKE
 const uploadQueue = new PQueue({ concurrency: clamp(process.env.UPLOAD_WORKERS, 1, 2, 1) });
 const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
 const sessions = new Map();
-const activeDownloads = new Map();
+const activeDownloads = new Map();\nconst activeCodes = new Set();
 
 function clamp(raw, min, max, fallback) {
   const n = Number.parseInt(raw, 10);
@@ -70,8 +76,19 @@ async function inspectUrl(ctx, url) {
   const status = await ctx.reply("🔎 <b>FETCHJAV · CHECKING LINK</b>\n\nResolving the video page…", { parse_mode: "HTML" });
   try {
     const result = await runFetchJav("inspect", url, storage).promise;
+    const identity = identifyVideo(url);
+    const previous = await store.isUploaded(identity.code, url);
+    if (previous) {
+      await safeEdit(ctx, status.message_id,
+        "♻️ <b>ALREADY UPLOADED</b>\\n\\n" +
+        "🎬 " + escapeHtml(result.title) +
+        "\\n🆔 Code: <code>" + escapeHtml(identity.code || "Matched URL") + "</code>" +
+        "\\n📅 Previously uploaded: " + escapeHtml(previous.uploaded_at || "recorded") +
+        "\\n\nThis video is already in your Telegram upload history.");
+      return;
+    }
     const id = randomUUID();
-    sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url, result });
+    sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url, result, identity });
     const caption = "🎬 <b>" + escapeHtml(result.title) + "</b>\n\n" +
       "🌐 Source: <b>" + escapeHtml(result.site) + "</b>\n" +
       "🟢 Link resolved successfully\n\nChoose Download to start.";
@@ -95,7 +112,17 @@ async function downloadAndDeliver(ctx, taskId) {
   if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id) {
     return ctx.answerCallbackQuery({ text: "This download card expired.", show_alert: true });
   }
+  const identity = session.identity || identifyVideo(session.url);
+  if (identity.code && activeCodes.has(identity.code)) {
+    return ctx.answerCallbackQuery({ text: "This video is already being processed.", show_alert: true });
+  }
+  const previous = await store.isUploaded(identity.code, session.url);
+  if (previous) {
+    sessions.delete(taskId);
+    return ctx.answerCallbackQuery({ text: "Already uploaded.", show_alert: true });
+  }
   sessions.delete(taskId);
+  if (identity.code) activeCodes.add(identity.code);
   await ctx.answerCallbackQuery({ text: "Download queued." });
   const status = await ctx.reply(
     "🟡 <b>FETCHJAV · QUEUED</b>\n\n🌐 " + escapeHtml(new URL(session.url).hostname) +
@@ -165,6 +192,22 @@ async function downloadAndDeliver(ctx, taskId) {
             lastAt = now;
           }
         });
+        const historyRecord = {
+          schema_version: 1,
+          source: identity.source,
+          code: identity.code || identity.canonical_url,
+          canonical_url: identity.canonical_url,
+          original_url: session.url,
+          title: file.title,
+          duration: file.duration,
+          width: file.width,
+          height: file.height,
+          size_bytes: file.size,
+          telegram_chat_id: String(destination),
+          telegram_message_id: sent.message_id ?? sent.id ?? null,
+          uploaded_at: new Date().toISOString()
+        };
+        await store.saveUpload(historyRecord);
         await unlink(file.path).catch(() => {});
         if (file.thumbnail) await unlink(file.thumbnail).catch(() => {});
         await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
@@ -188,6 +231,7 @@ async function downloadAndDeliver(ctx, taskId) {
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }).finally(() => {
     activeDownloads.delete(taskId);
+    if (identity.code) activeCodes.delete(identity.code);
   });
 }
 
@@ -245,6 +289,8 @@ process.once("SIGTERM", () => { uploader.stop(); bot.stop(); });
 await mkdir(storage, { recursive: true });
 console.log("[FetchJAV] Node.js " + process.version);
 console.log("[FetchJAV] Storage: " + storage);
+console.log("[FetchJAV] Private database: " + (process.env.GITHUB_DATA_REPO || "gitroff/Database") + " (" + (process.env.GITHUB_DATA_BRANCH || "main") + ")");
+
 console.log("[FetchJAV] Download workers: " + downloadQueue.concurrency);
 console.log("[FetchJAV] Upload workers: " + uploadQueue.concurrency);
 console.log("[FetchJAV] Initializing WZGram MTProto uploader…");
