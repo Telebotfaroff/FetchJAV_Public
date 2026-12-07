@@ -8,7 +8,7 @@ The bot uses:
 - grammY (Telegram Bot API) for commands, inline buttons and long polling
 - The existing FetchJAV Python downloader for extraction and downloading
 - WZGram (MTProto) for large Telegram video uploads with streaming metadata and thumbnails
-- Two concurrent download workers by default and one upload worker
+- Two concurrent download workers and two concurrent upload workers by default, with independent limits configurable up to three each
 
 ### Commands and flow
 
@@ -19,7 +19,9 @@ The bot uses:
 5. The bot downloads the MP4, then uploads it to the configured Telegram destination.
 6. The bot removes the local MP4 after a successful upload. Failed uploads retain the file for recovery.
 
-Commands: `/start`, `/help`, `/status`, `/cancel`.
+Commands: `/start`, `/help`, `/status`, `/settings`, `/cancel`.
+
+Use `/settings` to independently increase or decrease download and upload workers from 1 to 3. Settings are saved in `fetchjav/settings.json` in the private GitHub database and restored after restart. The WZGram process accepts concurrent upload jobs with a hard ceiling of three; the Node queue applies the selected limit.
 
 ### Configure
 
@@ -31,8 +33,8 @@ Copy `.env.example` to `.env` and set:
 - `ALLOWED_USERS`: optional comma-separated Telegram user IDs; empty allows anyone to use the bot
 
 Optional tuning:
-- `DOWNLOAD_WORKERS=2` (1–4)
-- `UPLOAD_WORKERS=1` (1–2)
+- `DOWNLOAD_WORKERS=2` (1–3; default 2)
+- `UPLOAD_WORKERS=2` (1–3; default 2)
 - `MAX_WORKERS_PER_VIDEO=4` (1–16)
 - `RESOLUTION=highest` (highest, lowest, 1080, 720, 480, 360)
 - `DOWNLOAD_DIR=./downloads`
