@@ -1,0 +1,264 @@
+import "dotenv/config";
+import { Bot, InlineKeyboard, InputFile } from "grammy";
+import PQueue from "p-queue";
+import { mkdir, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { runFetchJav } from "./services/fetchjav.js";
+import { WzgramUploader } from "./services/wzgram.js";
+
+for (const key of ["BOT_TOKEN", "API_ID", "API_HASH"]) {
+  if (!process.env[key]) throw new Error("Missing environment variable: " + key);
+}
+
+const bot = new Bot(process.env.BOT_TOKEN);
+const uploader = new WzgramUploader();
+const storage = resolve(process.env.DOWNLOAD_DIR || "./downloads");
+const downloadQueue = new PQueue({ concurrency: clamp(process.env.DOWNLOAD_WORKERS, 1, 4, 2) });
+const uploadQueue = new PQueue({ concurrency: clamp(process.env.UPLOAD_WORKERS, 1, 2, 1) });
+const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
+const sessions = new Map();
+const activeDownloads = new Map();
+
+function clamp(raw, min, max, fallback) {
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+}
+function escapeHtml(value = "") {
+  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+function formatBytes(value = 0) {
+  if (!value) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let n = value, i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return n.toFixed(i > 1 ? 2 : 1) + " " + units[i];
+}
+function formatDuration(seconds = 0) {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? h + "h " + m + "m" : m + "m " + r + "s";
+}
+function progressBar(current, total) {
+  const pct = total > 0 ? Math.max(0, Math.min(100, Math.floor(current / total * 100))) : 0;
+  const filled = Math.floor(pct / 10);
+  return "▰".repeat(filled) + "▱".repeat(10 - filled) + " " + pct + "%";
+}
+function allowed(ctx) {
+  return !allowedUsers.size || allowedUsers.has(String(ctx.from?.id || ""));
+}
+function supportedUrl(raw) {
+  try {
+    const u = new URL(raw.trim());
+    const host = u.hostname.toLowerCase();
+    const isJable = host === "jable.tv" || host.endsWith(".jable.tv");
+    const isMissav = host === "missav.ws";
+    return ["http:", "https:"].includes(u.protocol) && (isJable || isMissav);
+  } catch { return false; }
+}
+async function safeEdit(ctx, messageId, text, extra = {}) {
+  try {
+    await ctx.api.editMessageText(ctx.chat.id, messageId, text, { parse_mode: "HTML", ...extra });
+  } catch (error) {
+    if (!String(error.message).includes("message is not modified")) {
+      console.error("[Telegram] Status edit failed:", error.message);
+    }
+  }
+}
+async function inspectUrl(ctx, url) {
+  const status = await ctx.reply("🔎 <b>FETCHJAV · CHECKING LINK</b>\n\nResolving the video page…", { parse_mode: "HTML" });
+  try {
+    const result = await runFetchJav("inspect", url, storage).promise;
+    const id = randomUUID();
+    sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url, result });
+    const caption = "🎬 <b>" + escapeHtml(result.title) + "</b>\n\n" +
+      "🌐 Source: <b>" + escapeHtml(result.site) + "</b>\n" +
+      "🟢 Link resolved successfully\n\nChoose Download to start.";
+    const keyboard = new InlineKeyboard().text("⬇️ Download", "download:" + id);
+    if (result.thumbnail) {
+      await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
+      await ctx.replyWithPhoto(new InputFile(result.thumbnail), {
+        caption, parse_mode: "HTML", reply_markup: keyboard
+      });
+    } else {
+      await safeEdit(ctx, status.message_id, caption, { reply_markup: keyboard });
+    }
+  } catch (error) {
+    await safeEdit(ctx, status.message_id,
+      "❌ <b>FETCHJAV · LINK FAILED</b>\n\n<code>" +
+      escapeHtml(String(error.message).slice(0, 700)) + "</code>");
+  }
+}
+async function downloadAndDeliver(ctx, taskId) {
+  const session = sessions.get(taskId);
+  if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id) {
+    return ctx.answerCallbackQuery({ text: "This download card expired.", show_alert: true });
+  }
+  sessions.delete(taskId);
+  await ctx.answerCallbackQuery({ text: "Download queued." });
+  const status = await ctx.reply(
+    "🟡 <b>FETCHJAV · QUEUED</b>\n\n🌐 " + escapeHtml(new URL(session.url).hostname) +
+    "\n⏳ Waiting for a download worker…",
+    { parse_mode: "HTML" }
+  );
+  const state = { cancelled: false, handle: null };
+  activeDownloads.set(taskId, state);
+
+  downloadQueue.add(async () => {
+    if (state.cancelled) throw new Error("Cancelled before download started");
+    await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+      "🔎 <b>FETCHJAV · PREPARING DOWNLOAD</b>\n\nResolving stream and preparing segments…");
+    const startedAt = Date.now();
+    let lastUpdate = 0;
+    const handle = runFetchJav("download", session.url, storage, async event => {
+      const now = Date.now();
+      if (now - lastUpdate < 4000 && event.current < event.total) return;
+      const speed = event.speed > 0 ? formatBytes(event.speed) + "/s" : "—";
+      await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+        "⬇️ <b>FETCHJAV · DOWNLOADING</b>\n\n" +
+        progressBar(event.current, event.total) + "\n" +
+        "🧩 Segments: " + event.current + "/" + event.total + "\n" +
+        "⚡ Speed: " + speed + "\n" +
+        "🌐 Source: " + escapeHtml(new URL(session.url).hostname));
+      lastUpdate = now;
+    });
+    state.handle = handle;
+    if (state.cancelled) handle.cancel();
+    const file = await handle.promise;
+    return { ...file, startedAt, downloadSeconds: (Date.now() - startedAt) / 1000 };
+  }).then(async file => {
+    await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+      "✅ <b>DOWNLOAD COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
+      "\n📦 " + formatBytes(file.size) +
+      "\n🎞 " + file.width + "×" + file.height +
+      "\n⏱ " + formatDuration(file.duration) +
+      "\n\n⏳ Waiting for Telegram upload…");
+    await uploadQueue.add(async () => {
+      const destination = process.env.UPLOAD_CHAT_ID || String(ctx.chat.id);
+      const uploadStarted = Date.now();
+      let lastUpdate = 0, lastBytes = 0, lastAt = uploadStarted;
+      await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+        "⬆️ <b>FETCHJAV · TELEGRAM UPLOAD</b>\n\nPreparing MTProto transfer…");
+      try {
+        const sent = await uploader.upload({
+          chatId: destination,
+          path: file.path,
+          caption: file.title,
+          duration: file.duration,
+          width: file.width,
+          height: file.height,
+          thumbnail: file.thumbnail,
+          onProgress: async (current, total) => {
+            const now = Date.now();
+            if (now - lastUpdate < 4000 && current < total) return;
+            const speed = (current - lastBytes) / Math.max(0.25, (now - lastAt) / 1000);
+            const actualTotal = total || file.size;
+            const eta = speed > 0 ? formatDuration((actualTotal - current) / speed) : "—";
+            await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+              "⬆️ <b>FETCHJAV · UPLOADING TO TELEGRAM</b>\n\n" +
+              progressBar(current, actualTotal) + "\n" +
+              "📦 " + formatBytes(current) + " / " + formatBytes(actualTotal) +
+              "\n⚡ " + formatBytes(speed) + "/s · ETA " + eta);
+            lastUpdate = now;
+            lastBytes = current;
+            lastAt = now;
+          }
+        });
+        await unlink(file.path).catch(() => {});
+        if (file.thumbnail) await unlink(file.thumbnail).catch(() => {});
+        await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+          "🎉 <b>FETCHJAV · DELIVERY COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
+          "\n📦 " + formatBytes(file.size) +
+          "\n🎞 " + file.width + "×" + file.height +
+          "\n⏱ Download: " + formatDuration(file.downloadSeconds) +
+          "\n⬆️ Upload: " + formatDuration((Date.now() - uploadStarted) / 1000) +
+          "\n🆔 Telegram message: <code>" + escapeHtml(sent.message_id ?? "sent") + "</code>" +
+          "\n\n🧹 Temporary video removed.");
+      } catch (error) {
+        await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+          "❌ <b>TELEGRAM UPLOAD FAILED</b>\n\n📄 " + escapeHtml(file.title) +
+          "\n💾 File retained: <code>" + escapeHtml(file.path) + "</code>" +
+          "\n\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
+      }
+    });
+  }).catch(async error => {
+    await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+      "❌ <b>FETCHJAV · DOWNLOAD FAILED</b>\n\n<code>" +
+      escapeHtml(String(error.message).slice(0, 700)) + "</code>");
+  }).finally(() => {
+    activeDownloads.delete(taskId);
+  });
+}
+
+bot.command("start", async ctx => {
+  if (!allowed(ctx)) return ctx.reply("Access denied.");
+  await ctx.reply(
+    "🎬 <b>FETCHJAV</b>\n\nSend a JableTV or MissAV video URL. I'll inspect it, show its thumbnail and let you choose when to download.\n\n" +
+    "Supported sources: JableTV · MissAV\n\n/help for commands.",
+    { parse_mode: "HTML" }
+  );
+});
+bot.command("help", async ctx => {
+  if (!allowed(ctx)) return;
+  await ctx.reply(
+    "<b>FETCHJAV COMMANDS</b>\n/start — Open bot\n/help — Help\n/status — Queue status\n/cancel — Cancel your active download\n\nSend a JableTV or MissAV video URL to begin.",
+    { parse_mode: "HTML" }
+  );
+});
+bot.command("status", async ctx => {
+  if (!allowed(ctx)) return;
+  await ctx.reply(
+    "📊 <b>FETCHJAV STATUS</b>\n\n⬇️ Downloads active: " + downloadQueue.pending +
+    "\n⏳ Downloads queued: " + downloadQueue.size +
+    "\n⬆️ Uploads active: " + uploadQueue.pending +
+    "\n⏳ Uploads queued: " + uploadQueue.size,
+    { parse_mode: "HTML" }
+  );
+});
+bot.command("cancel", async ctx => {
+  if (!allowed(ctx)) return;
+  const entry = [...activeDownloads.entries()].find(([, task]) => task.chatId === ctx.chat.id);
+  if (!entry) return ctx.reply("No active download to cancel.");
+  const [id, task] = entry;
+  task.cancelled = true;
+  task.handle?.cancel();
+  await ctx.reply("🛑 Cancellation requested. Any completed segments are kept for retry.");
+});
+bot.callbackQuery(/^download:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  await downloadAndDeliver(ctx, ctx.callbackQuery.data.slice("download:".length));
+});
+bot.on("message:text", async ctx => {
+  if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
+  const url = ctx.message.text.trim();
+  if (!supportedUrl(url)) {
+    return ctx.reply("Send one supported JableTV or MissAV video-page URL.");
+  }
+  await inspectUrl(ctx, url);
+});
+bot.catch(error => console.error("[Telegram] Update error:", error));
+
+process.once("SIGINT", () => { uploader.stop(); bot.stop(); });
+process.once("SIGTERM", () => { uploader.stop(); bot.stop(); });
+
+await mkdir(storage, { recursive: true });
+console.log("[FetchJAV] Node.js " + process.version);
+console.log("[FetchJAV] Storage: " + storage);
+console.log("[FetchJAV] Download workers: " + downloadQueue.concurrency);
+console.log("[FetchJAV] Upload workers: " + uploadQueue.concurrency);
+console.log("[FetchJAV] Initializing WZGram MTProto uploader…");
+await uploader.start();
+const me = await bot.api.getMe();
+await bot.api.setMyCommands([
+  { command: "start", description: "Open FetchJAV" },
+  { command: "help", description: "Show help" },
+  { command: "status", description: "Show queue status" },
+  { command: "cancel", description: "Cancel active download" }
+]);
+console.log("[FetchJAV] Authenticated as @" + me.username);
+console.log("[FetchJAV] Starting Telegram long polling…");
+await bot.start({
+  onStart: info => console.log("[FetchJAV] Polling active as @" + info.username),
+  allowed_updates: ["message", "callback_query"]
+});
