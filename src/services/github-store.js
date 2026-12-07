@@ -1,4 +1,6 @@
-import { createHash } from "node:crypto";\n\nconst API = "https://api.github.com";
+import { createHash } from "node:crypto";
+
+const API = "https://api.github.com";
 const REPO = process.env.GITHUB_DATA_REPO || "gitroff/Database";
 const BRANCH = process.env.GITHUB_DATA_BRANCH || "main";
 const TOKEN = process.env.GITHUB_TOKEN;
