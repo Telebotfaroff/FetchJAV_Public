@@ -109,22 +109,24 @@ async function inspectUrl(ctx, url) {
   }
 }
 async function downloadAndDeliver(ctx, taskId) {
+  // Acknowledge Telegram's callback immediately. GitHub duplicate checks can
+  // take several seconds; delaying this acknowledgement makes the button look dead.
+  await ctx.answerCallbackQuery({ text: "Checking upload history…" });
   const session = sessions.get(taskId);
   if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id) {
-    return ctx.answerCallbackQuery({ text: "This download card expired.", show_alert: true });
+    return ctx.reply("This download card expired. Send the video URL again.");
   }
   const identity = session.identity || identifyVideo(session.url);
   if (identity.code && activeCodes.has(identity.code)) {
-    return ctx.answerCallbackQuery({ text: "This video is already being processed.", show_alert: true });
+    return ctx.reply("This video is already being processed.");
   }
   const previous = await store.isUploaded(identity.code, session.url);
   if (previous) {
     sessions.delete(taskId);
-    return ctx.answerCallbackQuery({ text: "Already uploaded.", show_alert: true });
+    return ctx.reply("♻️ This video is already in your upload history.");
   }
   sessions.delete(taskId);
   if (identity.code) activeCodes.add(identity.code);
-  await ctx.answerCallbackQuery({ text: "Download queued." });
   const status = await ctx.reply(
     "🟡 <b>FETCHJAV · QUEUED</b>\n\n🌐 " + escapeHtml(new URL(session.url).hostname) +
     "\n⏳ Waiting for a download worker…",
@@ -272,7 +274,12 @@ bot.command("cancel", async ctx => {
 });
 bot.callbackQuery(/^download:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  await downloadAndDeliver(ctx, ctx.callbackQuery.data.slice("download:".length));
+  try {
+    await downloadAndDeliver(ctx, ctx.callbackQuery.data.slice("download:".length));
+  } catch (error) {
+    console.error("[Telegram] Download button failed:", error);
+    await ctx.reply("❌ Could not queue this download.\n\n" + String(error.message || error).slice(0, 500)).catch(() => {});
+  }
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
