@@ -57,6 +57,22 @@ export class GitHubStore {
     ]);
     return { secrets: secrets || {}, bot: bot || {} };
   }
+  async loadWorkerSettings() {
+    const settings = await this.readJson("fetchjav/settings.json", {});
+    return {
+      download_workers: clampWorker(settings?.download_workers, 2),
+      upload_workers: clampWorker(settings?.upload_workers, 2)
+    };
+  }
+  async saveWorkerSettings(settings) {
+    const normalized = {
+      schema_version: 1,
+      download_workers: clampWorker(settings.download_workers, 2),
+      upload_workers: clampWorker(settings.upload_workers, 2),
+      updated_at: settings.updated_at || new Date().toISOString()
+    };
+    return this.writeJson("fetchjav/settings.json", normalized, "FetchJAV: update worker settings");
+  }
   async isUploaded(code, url) {
     const index = await this.readJson("fetchjav/index.json", { schema_version: 1, records: {} });
     const key = String(code || "").toUpperCase();
@@ -97,4 +113,9 @@ export function identifyVideo(url) {
   const normalizedCode = code ? code.replace(/_/g, "-").toUpperCase() :
     "URL-" + createHash("sha256").update(canonical).digest("hex").slice(0, 16).toUpperCase();
   return { source, code: normalizedCode, canonical_url: canonical };
+}
+
+function clampWorker(value, fallback) {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) ? Math.max(1, Math.min(3, n)) : fallback;
 }
