@@ -11,7 +11,17 @@ export class WzgramUploader {
   }
 
   start() {
-    if (this.startPromise) return this.startPromise;
+    // Reuse only a live worker. A resolved startPromise must never keep
+    // pointing at a worker process that exited after an earlier upload.
+    const live = this.process &&
+      this.process.exitCode === null &&
+      !this.process.killed &&
+      this.process.stdin?.writable;
+    if (live && this.ready) return Promise.resolve();
+    if (live && this.startPromise) return this.startPromise;
+    this.startPromise = null;
+    this.ready = false;
+
     this.startPromise = new Promise((resolveReady, rejectReady) => {
       const child = spawn(process.env.PYTHON || "python3", ["-u", "worker/wzgram_uploader.py"], {
         cwd: process.cwd(),
@@ -70,13 +80,17 @@ export class WzgramUploader {
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", chunk => process.stderr.write(chunk));
       child.on("error", failStartup);
-      child.on("exit", code => {
+      child.on("exit", (code, signal) => {
         this.ready = false;
-        const error = new Error("WZGram worker exited (" + code + ")");
+        const error = new Error("WZGram worker exited (" + code + (signal ? ", signal " + signal : "") + ")");
         failStartup(error);
         for (const task of this.pending.values()) task.reject(error);
         this.pending.clear();
-        this.startPromise = null;
+        if (this.process === child) {
+          this.process = null;
+          this.startPromise = null;
+        }
+        console.error("[WZGram] Worker exited; it will be restarted for the next upload.");
       });
     });
     return this.startPromise;
@@ -84,20 +98,51 @@ export class WzgramUploader {
 
   async upload(job) {
     await this.start();
+
+    // The worker can exit between queueing and writing. Verify the pipe again
+    // immediately before dispatch and create a fresh MTProto worker if needed.
+    if (!this.process || !this.ready || this.process.exitCode !== null ||
+        this.process.killed || !this.process.stdin?.writable) {
+      this.startPromise = null;
+      this.ready = false;
+      await this.start();
+    }
+
     const jobId = randomUUID();
+    const payload = { ...job, jobId, path: resolve(job.path) };
+    console.log("[WZGram] Dispatching upload " + jobId + " (" + payload.path + ")");
     return new Promise((resolveTask, rejectTask) => {
+      const child = this.process;
       this.pending.set(jobId, {
-        resolve: resolveTask,
-        reject: rejectTask,
+        resolve: value => {
+          console.log("[WZGram] Upload completed " + jobId);
+          resolveTask(value);
+        },
+        reject: error => {
+          console.error("[WZGram] Upload failed " + jobId + ": " + error.message);
+          rejectTask(error);
+        },
         onProgress: job.onProgress
       });
-      const payload = { ...job, jobId, path: resolve(job.path) };
-      this.process.stdin.write(JSON.stringify(payload) + "\n", error => {
-        if (error) {
-          this.pending.delete(jobId);
-          rejectTask(error);
+      try {
+        child.stdin.write(JSON.stringify(payload) + "\n", error => {
+          if (error) {
+            this.pending.delete(jobId);
+            rejectTask(error);
+            if (this.process === child) {
+              this.ready = false;
+              this.startPromise = null;
+            }
+          }
+        });
+      } catch (error) {
+        this.pending.delete(jobId);
+        rejectTask(error);
+        if (this.process === child) {
+          this.ready = false;
+          this.startPromise = null;
         }
-      });
+      }
     });
   }
 
