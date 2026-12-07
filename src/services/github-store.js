@@ -1,4 +1,4 @@
-const API = "https://api.github.com";
+import { createHash } from "node:crypto";\n\nconst API = "https://api.github.com";
 const REPO = process.env.GITHUB_DATA_REPO || "gitroff/Database";
 const BRANCH = process.env.GITHUB_DATA_BRANCH || "main";
 const TOKEN = process.env.GITHUB_TOKEN;
@@ -91,5 +91,8 @@ export function identifyVideo(url) {
   const source = host.includes("jable") ? "JABLE" : "MISSAV";
   const path = new URL(url).pathname;
   const code = (path.match(/(?:videos\/)?([a-z]{2,8}[-_]?\d{2,6})/i) || [])[1];
-  return { source, code: code ? code.replace(/_/g, "-").toUpperCase() : "", canonical_url: canonicalUrl(url) };
+  const canonical = canonicalUrl(url);
+  const normalizedCode = code ? code.replace(/_/g, "-").toUpperCase() :
+    "URL-" + createHash("sha256").update(canonical).digest("hex").slice(0, 16).toUpperCase();
+  return { source, code: normalizedCode, canonical_url: canonical };
 }
