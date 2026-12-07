@@ -30,3 +30,10 @@ client_id.txt
 .idea/
 .DS_Store
 
+
+# Telegram bot secrets and runtime
+.env
+.env.*
+!.env.example
+node_modules/
+downloads/
