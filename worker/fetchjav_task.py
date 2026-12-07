@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""One-job adapter around FetchJAV's existing downloader."""
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+EVENT_OUT = sys.stdout
+CURRENT_SITE = None
+
+
+def emit(event, **data):
+    EVENT_OUT.write(json.dumps({"event": event, **data}, ensure_ascii=False) + "\n")
+    EVENT_OUT.flush()
+
+
+def log_to_stderr():
+    return contextlib.redirect_stdout(sys.stderr)
+
+
+def probe(path):
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type,codec_name,width,height",
+             "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=30, check=True
+        )
+        data = json.loads(result.stdout or "{}")
+        video = next((s for s in data.get("streams", [])
+                      if s.get("codec_type") == "video"), {})
+        return {
+            "duration": round(float(data.get("format", {}).get("duration") or 0)),
+            "width": int(video.get("width") or 0),
+            "height": int(video.get("height") or 0),
+            "codec": video.get("codec_name") or ""
+        }
+    except Exception as exc:
+        return {"duration": 0, "width": 0, "height": 0, "probe_error": str(exc)}
+
+
+def build_site(url, output_dir):
+    import M3U8Sites
+    site = M3U8Sites.CreateSite(url, output_dir, silence=True)
+    if site is None or not site.is_url_vaildate():
+        raise RuntimeError("Unsupported URL or video page could not be resolved")
+    return site
+
+
+def on_signal(_signum, _frame):
+    if CURRENT_SITE is not None:
+        try:
+            CURRENT_SITE.cancel_download(cleanup=False)
+        except Exception:
+            pass
+
+
+signal.signal(signal.SIGTERM, on_signal)
+signal.signal(signal.SIGINT, on_signal)
+
+
+def main():
+    global CURRENT_SITE
+    if len(sys.argv) < 4:
+        raise SystemExit("Usage: fetchjav_task.py inspect|download URL OUTPUT_DIR")
+    mode, url, output_dir = sys.argv[1:4]
+    os.makedirs(output_dir, exist_ok=True)
+
+    import config
+    workers = config.normalize_max_workers_per_video(
+        os.environ.get("MAX_WORKERS_PER_VIDEO", "4"))
+    resolution = os.environ.get("RESOLUTION", "highest")
+    try:
+        from M3U8Sites import M3U8Crawler
+        M3U8Crawler.set_resolution_pref(resolution)
+    except Exception:
+        pass
+
+    with log_to_stderr():
+        site = build_site(url, output_dir)
+        CURRENT_SITE = site
+        title = site.target_name() or "FetchJAV video"
+        thumbnail = site.download_image()
+        if mode == "inspect":
+            emit("result", title=title, thumbnail=thumbnail or "",
+                 source=url, site=site.__class__.__name__)
+            return
+        if mode != "download":
+            raise RuntimeError("Unknown task mode")
+
+        site._progress_callback = lambda current, total, speed: emit(
+            "progress", current=current, total=total, speed=int(speed or 0))
+        site._max_workers = workers
+        ok = site.start_download()
+        if not ok:
+            raise RuntimeError("Download was cancelled")
+        video_path = site._get_video_savename()
+        if not os.path.isfile(video_path) or os.path.getsize(video_path) == 0:
+            raise RuntimeError("Downloader finished without producing an MP4")
+        metadata = probe(video_path)
+        emit("result", title=title, path=video_path,
+             thumbnail=thumbnail or "", size=os.path.getsize(video_path),
+             **metadata)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        emit("error", message=str(exc))
+        raise
