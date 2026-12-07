@@ -1,0 +1,27 @@
+name: Telegram bot checks
+
+on:
+  push:
+    branches: [telegram-bot]
+  pull_request:
+    branches: [telegram-bot]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check Node.js syntax
+        run: |
+          node --check src/index.js
+          node --check src/services/fetchjav.js
+          node --check src/services/wzgram.js
+      - name: Check Python syntax
+        run: |
+          python -m py_compile worker/fetchjav_task.py worker/wzgram_uploader.py
