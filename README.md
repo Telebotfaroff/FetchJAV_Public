@@ -1,11 +1,76 @@
 # FetchJAV Public
 
+FetchJAV downloader with a Telegram bot interface. The Telegram bot currently accepts tested JableTV and MissAV video-page URLs.
+
+## Telegram bot
+
+The bot uses:
+- grammY (Telegram Bot API) for commands, inline buttons and long polling
+- The existing FetchJAV Python downloader for extraction and downloading
+- WZGram (MTProto) for large Telegram video uploads with streaming metadata and thumbnails
+- Two concurrent download workers by default and one upload worker
+
+### Commands and flow
+
+1. Send `/start` to the bot.
+2. Send one JableTV or MissAV video-page URL.
+3. The bot resolves the page and displays its title and thumbnail.
+4. Press **Download**.
+5. The bot downloads the MP4, then uploads it to the configured Telegram destination.
+6. The bot removes the local MP4 after a successful upload. Failed uploads retain the file for recovery.
+
+Commands: `/start`, `/help`, `/status`, `/cancel`.
+
+### Configure
+
+Copy `.env.example` to `.env` and set:
+
+- `BOT_TOKEN`: Telegram bot token from BotFather
+- `API_ID` and `API_HASH`: Telegram API credentials for MTProto
+- `UPLOAD_CHAT_ID`: optional channel/group destination; leave empty to deliver to the requesting chat
+- `ALLOWED_USERS`: optional comma-separated Telegram user IDs; empty allows anyone to use the bot
+
+Optional tuning:
+- `DOWNLOAD_WORKERS=2` (1–4)
+- `UPLOAD_WORKERS=1` (1–2)
+- `MAX_WORKERS_PER_VIDEO=4` (1–16)
+- `RESOLUTION=highest` (highest, lowest, 1080, 720, 480, 360)
+- `DOWNLOAD_DIR=./downloads`
+
+The bot account must be able to post in `UPLOAD_CHAT_ID` when a channel/group destination is configured.
+
+### Run with Docker
+
+Build and run the Telegram bot using the dedicated Dockerfile:
+
+```bash
+docker build -f Dockerfile.telegram -t fetchjav-telegram .
+docker run -d --name fetchjav-telegram --restart unless-stopped \
+  --env-file .env -v fetchjav-downloads:/app/downloads fetchjav-telegram
+```
+
+### Run locally
+
+Install Node.js 22+, Python 3.10+, FFmpeg and the dependencies:
+
+```bash
+npm install
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-docker.txt
+pip install -r requirements-wzgram.txt
+npm start
+```
+
+## Google Colab downloader
+
 [![Open in Google Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Telebotfaroff/FetchJAV_Public/blob/main/FetchJAV_Colab.ipynb)
 
-## Run in Google Colab
+Open the [FetchJAV Colab notebook](https://github.com/Telebotfaroff/FetchJAV_Public/blob/main/FetchJAV_Colab.ipynb) to run the headless downloader interactively. Enable Google Drive output in its configuration cell for persistent downloads.
 
-Open the notebook directly in Google Colab using the badge above, or [open FetchJAV_Colab.ipynb](https://github.com/Telebotfaroff/FetchJAV_Public/blob/main/FetchJAV_Colab.ipynb).
+## Current verified sources
 
-The notebook installs the headless dependencies and FFmpeg, then runs the repository's `docker_cli.py` downloader. Add your video URLs in the configuration cell, choose the resolution and segment-worker count, and run the cells from top to bottom.
+- JableTV: `https://jable.tv/videos/...`
+- MissAV: `https://missav.ws/...`
 
-For persistent downloads, enable Google Drive output in the configuration cell before starting the download.
+These are the two sources tested successfully in the current Colab workflow. Other upstream adapters are not part of the Telegram bot's accepted URL list yet.
