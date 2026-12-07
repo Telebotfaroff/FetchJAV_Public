@@ -1,0 +1,95 @@
+const API = "https://api.github.com";
+const REPO = process.env.GITHUB_DATA_REPO || "gitroff/Database";
+const BRANCH = process.env.GITHUB_DATA_BRANCH || "main";
+const TOKEN = process.env.GITHUB_TOKEN;
+
+function headers() {
+  if (!TOKEN) throw new Error("Missing GITHUB_TOKEN. Add a GitHub token with Contents read/write access.");
+  return {
+    Authorization: "Bearer " + TOKEN,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "Content-Type": "application/json"
+  };
+}
+async function request(path, options = {}) {
+  const response = await fetch(API + "/repos/" + REPO + "/contents/" + path.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(BRANCH), {
+    ...options, headers: { ...headers(), ...(options.headers || {}) }
+  });
+  if (response.status === 404 && options.method !== "PUT") return null;
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error("GitHub database request failed (" + response.status + "): " + (body.message || response.statusText));
+  return body;
+}
+export class GitHubStore {
+  constructor() { this.writeTail = Promise.resolve(); }
+  async readJson(path, fallback = null) {
+    const item = await request(path);
+    if (!item) return fallback;
+    return JSON.parse(Buffer.from(item.content.replace(/\n/g, ""), "base64").toString("utf8"));
+  }
+  async writeJson(path, value, message) {
+    const run = async () => {
+      const current = await request(path);
+      const body = {
+        message: message || "FetchJAV: update " + path,
+        branch: BRANCH,
+        content: Buffer.from(JSON.stringify(value, null, 2) + "\n").toString("base64")
+      };
+      if (current?.sha) body.sha = current.sha;
+      const response = await fetch(API + "/repos/" + REPO + "/contents/" + path.split("/").map(encodeURIComponent).join("/"), {
+        method: "PUT", headers: headers(), body: JSON.stringify(body)
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error("GitHub database write failed (" + response.status + "): " + (result.message || response.statusText));
+      return result;
+    };
+    const task = this.writeTail.then(run, run);
+    this.writeTail = task.catch(() => {});
+    return task;
+  }
+  async loadConfig() {
+    const [secrets, bot] = await Promise.all([
+      this.readJson("config/secrets.json", {}),
+      this.readJson("config/bot.json", {})
+    ]);
+    return { secrets: secrets || {}, bot: bot || {} };
+  }
+  async isUploaded(code, url) {
+    const index = await this.readJson("fetchjav/index.json", { schema_version: 1, records: {} });
+    const key = String(code || "").toUpperCase();
+    if (key && index.records?.[key]) return index.records[key];
+    const normalized = canonicalUrl(url);
+    return Object.values(index.records || {}).find(item => item.canonical_url === normalized) || null;
+  }
+  async saveUpload(record) {
+    const code = String(record.code || "").toUpperCase();
+    if (!code) throw new Error("Cannot save upload history without a normalized video code.");
+    const indexPath = "fetchjav/index.json";
+    const index = await this.readJson(indexPath, { schema_version: 1, updated_at: null, records: {} });
+    const existing = index.records?.[code];
+    if (existing) return { duplicate: true, record: existing };
+    const file = "fetchjav/records/" + record.source.toLowerCase() + "-" + code + ".json";
+    await this.writeJson(file, record, "FetchJAV: save successful upload " + code);
+    index.records = { ...(index.records || {}), [code]: { path: file, source: record.source, canonical_url: record.canonical_url, telegram_message_id: record.telegram_message_id, uploaded_at: record.uploaded_at } };
+    index.updated_at = new Date().toISOString();
+    await this.writeJson(indexPath, index, "FetchJAV: update upload index");
+    return { duplicate: false, record };
+  }
+}
+export function canonicalUrl(raw) {
+  try {
+    const url = new URL(raw);
+    url.hash = "";
+    url.search = "";
+    url.hostname = url.hostname.toLowerCase().replace(/^www\./, "");
+    return url.toString().replace(/\/$/, "");
+  } catch { return String(raw || "").trim(); }
+}
+export function identifyVideo(url) {
+  const host = new URL(url).hostname.toLowerCase();
+  const source = host.includes("jable") ? "JABLE" : "MISSAV";
+  const path = new URL(url).pathname;
+  const code = (path.match(/(?:videos\/)?([a-z]{2,8}[-_]?\d{2,6})/i) || [])[1];
+  return { source, code: code ? code.replace(/_/g, "-").toUpperCase() : "", canonical_url: canonicalUrl(url) };
+}
