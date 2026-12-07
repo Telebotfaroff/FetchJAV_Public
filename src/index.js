@@ -24,7 +24,8 @@ const downloadQueue = new PQueue({ concurrency: clamp(process.env.DOWNLOAD_WORKE
 const uploadQueue = new PQueue({ concurrency: clamp(process.env.UPLOAD_WORKERS, 1, 2, 1) });
 const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
 const sessions = new Map();
-const activeDownloads = new Map();\nconst activeCodes = new Set();
+const activeDownloads = new Map();
+const activeCodes = new Set();
 
 function clamp(raw, min, max, fallback) {
   const n = Number.parseInt(raw, 10);
