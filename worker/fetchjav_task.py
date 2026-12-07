@@ -8,6 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The worker is launched by file path, so Python puts worker/ (not the
+# repository root) at sys.path[0]. Add the project root so root modules such
+# as config.py and the M3U8Sites package resolve consistently in Colab/Docker.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 EVENT_OUT = sys.stdout
 CURRENT_SITE = None
 
