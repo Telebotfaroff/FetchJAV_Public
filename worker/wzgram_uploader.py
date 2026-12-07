@@ -46,6 +46,35 @@ def prepare_thumbnail(path):
         return None, None
 
 
+async def upload_job(app, job, semaphore):
+    job_id = str(job["jobId"])
+    thumb_path = None
+    async with semaphore:
+        try:
+            thumb, thumb_path = prepare_thumbnail(job.get("thumbnail"))
+            sent = await app.send_video(
+                chat_id=int(job["chatId"]),
+                video=job["path"],
+                caption=job.get("caption", ""),
+                supports_streaming=True,
+                duration=int(job.get("duration") or 0),
+                width=int(job.get("width") or 0),
+                height=int(job.get("height") or 0),
+                thumb=thumb,
+                progress=progress,
+                progress_args=(job_id,)
+            )
+            emit("success", job_id=job_id,
+                 message_id=getattr(sent, "id", None))
+        except Exception as exc:
+            log("Upload failed for " + job_id + ": " + str(exc))
+            emit("failure", job_id=job_id, error=str(exc))
+        finally:
+            if thumb_path:
+                try: os.unlink(thumb_path)
+                except OSError: pass
+
+
 async def main():
     required = ["API_ID", "API_HASH", "BOT_TOKEN"]
     missing = [key for key in required if not os.environ.get(key)]
@@ -63,36 +92,28 @@ async def main():
     log("Connecting WZGram MTProto client…")
     await app.start()
     emit("ready")
+
+    # The Node queue controls the selected concurrency (1–3). Keep a hard
+    # ceiling here as a second safety guard, and consume stdin asynchronously
+    # so one long upload never blocks dispatch of the next upload job.
+    semaphore = asyncio.Semaphore(3)
+    tasks = set()
     try:
-        for line in sys.stdin:
+        while True:
+            line = await asyncio.to_thread(sys.stdin.readline)
+            if not line:
+                break
             if not line.strip():
                 continue
-            job = json.loads(line)
-            job_id = str(job["jobId"])
-            thumb_path = None
             try:
-                thumb, thumb_path = prepare_thumbnail(job.get("thumbnail"))
-                sent = await app.send_video(
-                    chat_id=int(job["chatId"]),
-                    video=job["path"],
-                    caption=job.get("caption", ""),
-                    supports_streaming=True,
-                    duration=int(job.get("duration") or 0),
-                    width=int(job.get("width") or 0),
-                    height=int(job.get("height") or 0),
-                    thumb=thumb,
-                    progress=progress,
-                    progress_args=(job_id,)
-                )
-                emit("success", job_id=job_id,
-                     message_id=getattr(sent, "id", None))
+                job = json.loads(line)
+                task = asyncio.create_task(upload_job(app, job, semaphore))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
             except Exception as exc:
-                log("Upload failed for " + job_id + ": " + str(exc))
-                emit("failure", job_id=job_id, error=str(exc))
-            finally:
-                if thumb_path:
-                    try: os.unlink(thumb_path)
-                    except OSError: pass
+                log("Invalid upload job: " + str(exc))
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
     finally:
         await app.stop()
 
