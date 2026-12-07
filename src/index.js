@@ -140,18 +140,31 @@ async function downloadAndDeliver(ctx, taskId) {
     await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
       "🔎 <b>FETCHJAV · PREPARING DOWNLOAD</b>\n\nResolving stream and preparing segments…");
     const startedAt = Date.now();
-    let lastUpdate = 0;
+    // One Telegram progress edit at most every 4 seconds. Set the timestamp
+    // before awaiting the API call so bursts cannot overlap into extra edits.
+    let lastUpdate = Date.now();
     const handle = runFetchJav("download", session.url, storage, async event => {
       const now = Date.now();
-      if (now - lastUpdate < 4000 && event.current < event.total) return;
-      const speed = event.speed > 0 ? formatBytes(event.speed) + "/s" : "—";
-      await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
-        "⬇️ <b>FETCHJAV · DOWNLOADING</b>\n\n" +
-        progressBar(event.current, event.total) + "\n" +
-        "🧩 Segments: " + event.current + "/" + event.total + "\n" +
-        "⚡ Speed: " + speed + "\n" +
-        "🌐 Source: " + escapeHtml(new URL(session.url).hostname));
+      if (now - lastUpdate < 4000) return;
       lastUpdate = now;
+      const percent = event.total > 0
+        ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100)))
+        : 0;
+      const speed = event.speed > 0 ? formatBytes(event.speed) + "/s" : "Calculating…";
+      const source = escapeHtml(new URL(session.url).hostname);
+      const title = escapeHtml(session.result.title || "Video download");
+      await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+        "🎬 <b>FETCHJAV</b>  <code>DOWNLOADING</code>\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "📄 <b>" + title + "</b>\n\n" +
+        "📊 <b>Progress</b>  <code>" + percent + "%</code>\n" +
+        "<code>" + progressBar(event.current, event.total) + "</code>\n\n" +
+        "🧩 <b>Segments</b>  <code>" + event.current.toLocaleString("en-US") +
+        " / " + event.total.toLocaleString("en-US") + "</code>\n" +
+        "⚡ <b>Speed</b>  <code>" + speed + "</code>\n" +
+        "🌐 <b>Source</b>  <code>" + source + "</code>\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "<i>Download is running…</i>");
     });
     state.handle = handle;
     if (state.cancelled) handle.cancel();
