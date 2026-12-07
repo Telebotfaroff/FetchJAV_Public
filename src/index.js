@@ -20,8 +20,11 @@ for (const key of ["BOT_TOKEN", "API_ID", "API_HASH"]) {
 const bot = new Bot(process.env.BOT_TOKEN);
 const uploader = new WzgramUploader();
 const storage = resolve(process.env.DOWNLOAD_DIR || "./downloads");
-const downloadQueue = new PQueue({ concurrency: clamp(process.env.DOWNLOAD_WORKERS, 1, 4, 2) });
-const uploadQueue = new PQueue({ concurrency: clamp(process.env.UPLOAD_WORKERS, 1, 2, 1) });
+const savedWorkerSettings = await store.loadWorkerSettings();
+const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 3, 2);
+const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 3, 2);
+const downloadQueue = new PQueue({ concurrency: downloadConcurrency });
+const uploadQueue = new PQueue({ concurrency: uploadConcurrency });
 const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
 const sessions = new Map();
 const activeDownloads = new Map();
@@ -286,15 +289,62 @@ bot.command("help", async ctx => {
     { parse_mode: "HTML" }
   );
 });
+function workerSettingsText() {
+  return "⚙️ <b>FETCHJAV · WORKER SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "⬇️ Download workers: <b>" + downloadQueue.concurrency + "/3</b>\n" +
+    "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n\n" +
+    "Default: 2 download + 2 upload\n" +
+    "Maximum: 3 download + 3 upload\n\n" +
+    "Choose each worker limit independently.";
+}
+function workerSettingsKeyboard() {
+  return new InlineKeyboard()
+    .text("⬇️ Download −", "workers:download:" + Math.max(1, downloadQueue.concurrency - 1))
+    .text("＋", "workers:download:" + Math.min(3, downloadQueue.concurrency + 1)).row()
+    .text("⬆️ Upload −", "workers:upload:" + Math.max(1, uploadQueue.concurrency - 1))
+    .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1));
+}
+bot.command("settings", async ctx => {
+  if (!allowed(ctx)) return;
+  await ctx.reply(workerSettingsText(), {
+    parse_mode: "HTML",
+    reply_markup: workerSettingsKeyboard()
+  });
+});
 bot.command("status", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(
-    "📊 <b>FETCHJAV STATUS</b>\n\n⬇️ Downloads active: " + downloadQueue.pending +
-    "\n⏳ Downloads queued: " + downloadQueue.size +
-    "\n⬆️ Uploads active: " + uploadQueue.pending +
-    "\n⏳ Uploads queued: " + uploadQueue.size,
+    "📊 <b>FETCHJAV STATUS</b>\n\n⬇️ Downloads: <b>" + downloadQueue.pending +
+    "/" + downloadQueue.concurrency + "</b> active · " + downloadQueue.size + " queued" +
+    "\n⬆️ Uploads: <b>" + uploadQueue.pending +
+    "/" + uploadQueue.concurrency + "</b> active · " + uploadQueue.size + " queued" +
+    "\n\nUse /settings to change worker limits.",
     { parse_mode: "HTML" }
   );
+});
+bot.callbackQuery(/^workers:(download|upload):([1-3])$/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const [, type, rawValue] = ctx.callbackQuery.data.match(/^workers:(download|upload):([1-3])$/);
+  const value = Number(rawValue);
+  await ctx.answerCallbackQuery({ text: "Saving worker settings…" });
+  if (type === "download") downloadQueue.concurrency = value;
+  else uploadQueue.concurrency = value;
+  try {
+    await store.saveWorkerSettings({
+      download_workers: downloadQueue.concurrency,
+      upload_workers: uploadQueue.concurrency,
+      updated_at: new Date().toISOString()
+    });
+    await safeEdit(ctx, ctx.callbackQuery.message.message_id, workerSettingsText(), {
+      reply_markup: workerSettingsKeyboard()
+    });
+    console.log("[FetchJAV] Worker settings saved: downloads=" +
+      downloadQueue.concurrency + ", uploads=" + uploadQueue.concurrency);
+  } catch (error) {
+    console.error("[FetchJAV] Could not persist worker settings:", error);
+    await ctx.reply("⚠️ Worker limits changed for this session, but saving to the private database failed: " +
+      String(error.message).slice(0, 400));
+  }
 });
 bot.command("cancel", async ctx => {
   if (!allowed(ctx)) return;
@@ -332,8 +382,8 @@ console.log("[FetchJAV] Node.js " + process.version);
 console.log("[FetchJAV] Storage: " + storage);
 console.log("[FetchJAV] Private database: " + (process.env.GITHUB_DATA_REPO || "gitroff/Database") + " (" + (process.env.GITHUB_DATA_BRANCH || "main") + ")");
 
-console.log("[FetchJAV] Download workers: " + downloadQueue.concurrency);
-console.log("[FetchJAV] Upload workers: " + uploadQueue.concurrency);
+console.log("[FetchJAV] Download workers: " + downloadQueue.concurrency + "/3 (default 2)");
+console.log("[FetchJAV] Upload workers: " + uploadQueue.concurrency + "/3 (default 2)");
 // Start Telegram first. A slow or unavailable MTProto session must never
 // prevent the Bot API from answering /start, /help, and URL messages.
 const me = await bot.api.getMe();
@@ -341,6 +391,7 @@ await bot.api.setMyCommands([
   { command: "start", description: "Open FetchJAV" },
   { command: "help", description: "Show help" },
   { command: "status", description: "Queue status" },
+  { command: "settings", description: "Configure download/upload workers" },
   { command: "cancel", description: "Cancel active download" }
 ]);
 console.log("[FetchJAV] Authenticated as @" + me.username);
