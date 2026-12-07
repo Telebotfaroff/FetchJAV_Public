@@ -177,7 +177,9 @@ async function downloadAndDeliver(ctx, taskId) {
       "\n🎞 " + file.width + "×" + file.height +
       "\n⏱ " + formatDuration(file.duration) +
       "\n\n⏳ Waiting for Telegram upload…");
+    console.log("[FetchJAV] Upload queued. Active: " + uploadQueue.pending + ", waiting: " + uploadQueue.size);
     await uploadQueue.add(async () => {
+      console.log("[FetchJAV] Upload worker picked up: " + file.path);
       const destination = process.env.UPLOAD_CHAT_ID || String(ctx.chat.id);
       const uploadStarted = Date.now();
       let lastUpdate = uploadStarted, lastBytes = 0, lastAt = uploadStarted;
@@ -252,6 +254,7 @@ async function downloadAndDeliver(ctx, taskId) {
           "\n🆔 Telegram message: <code>" + escapeHtml(sent.message_id ?? "sent") + "</code>" +
           "\n\n🧹 Temporary video removed.");
       } catch (error) {
+        console.error("[FetchJAV] Telegram upload failed:", error);
         await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
           "❌ <b>TELEGRAM UPLOAD FAILED</b>\n\n📄 " + escapeHtml(file.title) +
           "\n💾 File retained: <code>" + escapeHtml(file.path) + "</code>" +
