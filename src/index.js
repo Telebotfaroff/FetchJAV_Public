@@ -301,18 +301,29 @@ console.log("[FetchJAV] Private database: " + (process.env.GITHUB_DATA_REPO || "
 
 console.log("[FetchJAV] Download workers: " + downloadQueue.concurrency);
 console.log("[FetchJAV] Upload workers: " + uploadQueue.concurrency);
-console.log("[FetchJAV] Initializing WZGram MTProto uploader…");
-await uploader.start();
+// Start Telegram first. A slow or unavailable MTProto session must never
+// prevent the Bot API from answering /start, /help, and URL messages.
 const me = await bot.api.getMe();
 await bot.api.setMyCommands([
   { command: "start", description: "Open FetchJAV" },
   { command: "help", description: "Show help" },
-  { command: "status", description: "Show queue status" },
+  { command: "status", description: "Queue status" },
   { command: "cancel", description: "Cancel active download" }
 ]);
 console.log("[FetchJAV] Authenticated as @" + me.username);
 console.log("[FetchJAV] Starting Telegram long polling…");
-await bot.start({
+bot.start({
   onStart: info => console.log("[FetchJAV] Polling active as @" + info.username),
   allowed_updates: ["message", "callback_query"]
+}).catch(error => {
+  console.error("[FetchJAV] Telegram polling stopped:", error);
+});
+
+// Initialize MTProto independently. Uploads will await uploader.start(),
+// while the Bot API remains responsive even if this worker cannot connect.
+console.log("[FetchJAV] Initializing WZGram MTProto uploader…");
+uploader.start().then(() => {
+  console.log("[FetchJAV] WZGram MTProto uploader ready.");
+}).catch(error => {
+  console.error("[FetchJAV] WZGram startup failed; bot remains available:", error);
 });
