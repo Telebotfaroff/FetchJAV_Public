@@ -180,9 +180,13 @@ async function downloadAndDeliver(ctx, taskId) {
     await uploadQueue.add(async () => {
       const destination = process.env.UPLOAD_CHAT_ID || String(ctx.chat.id);
       const uploadStarted = Date.now();
-      let lastUpdate = 0, lastBytes = 0, lastAt = uploadStarted;
+      let lastUpdate = uploadStarted, lastBytes = 0, lastAt = uploadStarted;
+      const fileName = escapeHtml(String(file.path).split(/[\\/]/).pop() || "video.mp4");
       await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
-        "⬆️ <b>FETCHJAV · TELEGRAM UPLOAD</b>\n\nPreparing MTProto transfer…");
+        "📤 <b>FETCHJAV</b>  <code>TELEGRAM UPLOAD</code>\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "📁 <b>File</b>\n<code>" + fileName + "</code>\n\n" +
+        "⏳ Preparing MTProto transfer…");
       try {
         const sent = await uploader.upload({
           chatId: destination,
@@ -194,16 +198,29 @@ async function downloadAndDeliver(ctx, taskId) {
           thumbnail: file.thumbnail,
           onProgress: async (current, total) => {
             const now = Date.now();
-            if (now - lastUpdate < 4000 && current < total) return;
-            const speed = (current - lastBytes) / Math.max(0.25, (now - lastAt) / 1000);
-            const actualTotal = total || file.size;
-            const eta = speed > 0 ? formatDuration((actualTotal - current) / speed) : "—";
-            await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
-              "⬆️ <b>FETCHJAV · UPLOADING TO TELEGRAM</b>\n\n" +
-              progressBar(current, actualTotal) + "\n" +
-              "📦 " + formatBytes(current) + " / " + formatBytes(actualTotal) +
-              "\n⚡ " + formatBytes(speed) + "/s · ETA " + eta);
+            // Strict four-second edit interval; reserve the slot before the
+            // awaited Telegram API call to prevent overlapping progress edits.
+            if (now - lastUpdate < 4000) return;
             lastUpdate = now;
+            const elapsed = Math.max(0.25, (now - lastAt) / 1000);
+            const speed = Math.max(0, (current - lastBytes) / elapsed);
+            const actualTotal = total || file.size;
+            const percent = actualTotal > 0
+              ? Math.max(0, Math.min(100, Math.floor(current / actualTotal * 100)))
+              : 0;
+            const eta = speed > 0 ? formatDuration((actualTotal - current) / speed) : "Calculating…";
+            await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+              "📤 <b>FETCHJAV</b>  <code>UPLOADING TO TELEGRAM</code>\n" +
+              "━━━━━━━━━━━━━━━━━━━━\n" +
+              "📁 <b>File</b>\n<code>" + fileName + "</code>\n\n" +
+              "📊 <b>Progress</b>  <code>" + percent + "%</code>\n" +
+              "<code>" + progressBar(current, actualTotal) + "</code>\n\n" +
+              "📦 <b>Transferred</b>  <code>" + formatBytes(current) +
+              " / " + formatBytes(actualTotal) + "</code>\n" +
+              "⚡ <b>Speed</b>  <code>" + formatBytes(speed) + "/s</code>\n" +
+              "⏱ <b>ETA</b>  <code>" + eta + "</code>\n" +
+              "━━━━━━━━━━━━━━━━━━━━\n" +
+              "<i>Uploading securely via MTProto…</i>");
             lastBytes = current;
             lastAt = now;
           }
