@@ -197,7 +197,6 @@ export class FileNextClient {
                 body: chunk,
                 headersTimeout: 180000,
                 bodyTimeout: 180000,
-                maxRedirections: 3
               });
               if (response.statusCode < 200 || response.statusCode >= 300) {
                 const detail = (await response.body.text().catch(() => "")).slice(0, 300);
