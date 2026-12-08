@@ -495,7 +495,8 @@ bot.command("start", async ctx => {
   if (!allowed(ctx)) return ctx.reply("Access denied.");
   await ctx.reply(
     "🎬 <b>FETCHJAV</b>\n\nSend a JableTV or MissAV video URL. I'll inspect it, show its thumbnail and let you choose when to download.\n\n" +
-    "Supported sources: JableTV · MissAV\n\n/help for commands.",
+    "Supported sources: JableTV · MissAV\n" +
+    "🎯 Destination: " + ({ telegram: "Telegram", filenext: "FileNext", both: "Telegram + FileNext" }[uploadDestination] || "Telegram") + "\n\n/help for commands.",
     { parse_mode: "HTML" }
   );
 });
