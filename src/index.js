@@ -156,11 +156,11 @@ async function inspectUrl(ctx, url) {
     const previous = await store.isUploaded(identity.code, url);
     if (previous) {
       await safeEdit(ctx, status.message_id,
-        "♻️ <b>ALREADY UPLOADED</b>\\n\\n" +
+        "♻️ <b>ALREADY UPLOADED</b>\n\n" +
         "🎬 " + escapeHtml(result.title) +
-        "\\n🆔 Code: <code>" + escapeHtml(identity.code || "Matched URL") + "</code>" +
-        "\\n📅 Previously uploaded: " + escapeHtml(previous.uploaded_at || "recorded") +
-        "\\n\nThis video is already in your Telegram upload history.");
+        "\n🆔 Code: <code>" + escapeHtml(identity.code || "Matched URL") + "</code>" +
+        "\n📅 Previously uploaded: " + escapeHtml(previous.uploaded_at || "recorded") +
+        "\n\nThis video is already in your Telegram upload history.");
       return;
     }
     const id = randomUUID();
@@ -205,8 +205,8 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
   const autoJob = autoState ? { title: session.result.title || identity.code || "Video", status: "🟡 <b>QUEUED</b> · " + escapeHtml(identity.code || "Video") } : null;
   if (autoState) { autoState.jobs.set(taskId, autoJob); await refreshAutoDashboard(autoState); }
   const status = autoState ? { message_id: autoState.messageId } : await ctx.reply(
-    "🟡 <b>FETCHJAV · QUEUED</b>\\n\\n🌐 " + escapeHtml(new URL(session.url).hostname) +
-    "\\n⏳ Waiting for a download worker…", { parse_mode: "HTML" }
+    "🟡 <b>FETCHJAV · QUEUED</b>\n\n🌐 " + escapeHtml(new URL(session.url).hostname) +
+    "\n⏳ Waiting for a download worker…", { parse_mode: "HTML" }
   );
   const updateStatus = async message => {
     if (autoState) { autoJob.status = message; await refreshAutoDashboard(autoState); }
@@ -234,22 +234,22 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           const percent = event.total > 0
             ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100))) : 0;
           await updateStatus(
-            "🧩 <b>FETCHJAV</b>  <code>ASSEMBLING MP4</code>\\n" +
-            "━━━━━━━━━━━━━━━━━━━━\\n" +
-            "📄 <b>" + title + "</b>\\n\\n" +
-            "📊 <b>Assembly</b>  <code>" + percent + "%</code>\\n" +
-            "<code>" + progressBar(event.current, event.total) + "</code>\\n\\n" +
+            "🧩 <b>FETCHJAV</b>  <code>ASSEMBLING MP4</code>\n" +
+            "━━━━━━━━━━━━━━━━━━━━\n" +
+            "📄 <b>" + title + "</b>\n\n" +
+            "📊 <b>Assembly</b>  <code>" + percent + "%</code>\n" +
+            "<code>" + progressBar(event.current, event.total) + "</code>\n\n" +
             "🧩 <b>Segments</b>  <code>" + event.current.toLocaleString("en-US") +
-            " / " + event.total.toLocaleString("en-US") + "</code>\\n" +
-            "🌐 <b>Source</b>  <code>" + source + "</code>\\n" +
-            "━━━━━━━━━━━━━━━━━━━━\\n" +
+            " / " + event.total.toLocaleString("en-US") + "</code>\n" +
+            "🌐 <b>Source</b>  <code>" + source + "</code>\n" +
+            "━━━━━━━━━━━━━━━━━━━━\n" +
             "<i>Download finished. Combining segments into the MP4 now…</i>");
         } else {
           await updateStatus(
-            "🧩 <b>FETCHJAV</b>  <code>FINALIZING MP4</code>\\n" +
-            "━━━━━━━━━━━━━━━━━━━━\\n" +
-            "📄 <b>" + title + "</b>\\n\\n" +
-            "⚙️ Remuxing and preparing the final MP4…\\n" +
+            "🧩 <b>FETCHJAV</b>  <code>FINALIZING MP4</code>\n" +
+            "━━━━━━━━━━━━━━━━━━━━\n" +
+            "📄 <b>" + title + "</b>\n\n" +
+            "⚙️ Remuxing and preparing the final MP4…\n" +
             "📤 Upload will start automatically when ready.");
         }
         return;
@@ -259,16 +259,16 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         : 0;
       const speed = event.speed > 0 ? formatBytes(event.speed) + "/s" : "Calculating…";
       await updateStatus(
-        "🎬 <b>FETCHJAV</b>  <code>DOWNLOADING</code>\\n" +
-        "━━━━━━━━━━━━━━━━━━━━\\n" +
-        "📄 <b>" + title + "</b>\\n\\n" +
-        "📊 <b>Progress</b>  <code>" + percent + "%</code>\\n" +
-        "<code>" + progressBar(event.current, event.total) + "</code>\\n\\n" +
+        "🎬 <b>FETCHJAV</b>  <code>DOWNLOADING</code>\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "📄 <b>" + title + "</b>\n\n" +
+        "📊 <b>Progress</b>  <code>" + percent + "%</code>\n" +
+        "<code>" + progressBar(event.current, event.total) + "</code>\n\n" +
         "🧩 <b>Segments</b>  <code>" + event.current.toLocaleString("en-US") +
-        " / " + event.total.toLocaleString("en-US") + "</code>\\n" +
-        "⚡ <b>Speed</b>  <code>" + speed + "</code>\\n" +
-        "🌐 <b>Source</b>  <code>" + source + "</code>\\n" +
-        "━━━━━━━━━━━━━━━━━━━━\\n" +
+        " / " + event.total.toLocaleString("en-US") + "</code>\n" +
+        "⚡ <b>Speed</b>  <code>" + speed + "</code>\n" +
+        "🌐 <b>Source</b>  <code>" + source + "</code>\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
         "<i>Downloading video segments…</i>");
     });
     state.handle = handle;
@@ -424,7 +424,7 @@ function autoDashboardText(state) {
   for (const job of jobs.slice(0, 4)) { lines.push("━━━━━━━━━━━━━━━━━━━━"); lines.push("📄 <b>" + escapeHtml(job.title).slice(0, 150) + "</b>"); lines.push(job.status.slice(0, 650)); }
   if (!jobs.length) lines.push("⏳ Waiting for the next available task…");
   lines.push("━━━━━━━━━━━━━━━━━━━━", "<i>/auto status · /stopauto</i>");
-  return lines.join("\\n");
+  return lines.join("\n");
 }
 async function refreshAutoDashboard(state, force = false) {
   if (!state?.messageId || !state.api) return;
@@ -509,9 +509,9 @@ async function runAuto(ctx, state) {
   } finally {
     state.running = false;
     autoRuns.delete(chatKey);
-    const summary = "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\\n━━━━━━━━━━━━━━━━━━━━\\n📄 Pages scanned: <b>" + scanned +
-      "</b>\\n⬇️ Videos queued: <b>" + queued + "</b>\\n♻️ Duplicates skipped: <b>" + duplicates +
-      "</b>\\n📭 Empty pages: <b>" + empty + "</b>\\n🎉 Completed uploads: <b>" + state.completed + "</b>";
+    const summary = "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\n━━━━━━━━━━━━━━━━━━━━\n📄 Pages scanned: <b>" + scanned +
+      "</b>\n⬇️ Videos queued: <b>" + queued + "</b>\n♻️ Duplicates skipped: <b>" + duplicates +
+      "</b>\n📭 Empty pages: <b>" + empty + "</b>\n🎉 Completed uploads: <b>" + state.completed + "</b>";
     if (state.messageId) await state.api.editMessageText(state.chatId, state.messageId, summary, { parse_mode: "HTML" }).catch(() => {});
   }
 }
