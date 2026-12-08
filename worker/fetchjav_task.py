@@ -78,8 +78,11 @@ def main():
 
     if mode == "list":
         from M3U8Sites.SiteMissAV import MissAVBrowser
-        videos = MissAVBrowser.fetch_page(url)
-        emit("result", source=url, count=len(videos), videos=videos)
+        result = MissAVBrowser.fetch_all_pages(url)
+        emit("result", source=url, count=len(result["videos"]),
+             pages_scanned=result["pages_scanned"],
+             max_pages_reached=result["max_pages_reached"],
+             videos=result["videos"])
         return
 
     import config
