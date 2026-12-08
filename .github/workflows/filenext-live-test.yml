@@ -1,0 +1,48 @@
+name: FileNext live upload test
+
+on:
+  workflow_dispatch:
+    inputs:
+      download_url:
+        description: "Direct HTTPS MP4 download URL"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: filenext-live-test
+  cancel-in-progress: false
+
+jobs:
+  upload-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout telegram-bot
+        uses: actions/checkout@v4
+        with:
+          ref: telegram-bot
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+
+      - name: Download and upload test file to FileNext
+        env:
+          TEST_DOWNLOAD_URL: ${{ inputs.download_url }}
+          FILENEXT_API_KEY: ${{ secrets.FILENEXT_API_KEY }}
+          FILENEXT_CHUNK_WORKERS: "4"
+        run: |
+          if [ -z "$FILENEXT_API_KEY" ]; then
+            echo "::error::Missing repository secret FILENEXT_API_KEY. Add it in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          node scripts/filenext-live-test.js
+
