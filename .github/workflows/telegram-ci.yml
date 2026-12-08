@@ -2,7 +2,7 @@ name: Telegram bot checks
 
 on:
   push:
-    branches: [telegram-bot]
+    branches: [main]
   pull_request:
     branches: [telegram-bot]
 
