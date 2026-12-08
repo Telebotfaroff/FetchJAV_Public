@@ -217,8 +217,15 @@ async function inspectUrl(ctx, url) {
     }
     const id = randomUUID();
     sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url, result, identity });
+    const estimatedSizeLine = result.estimated_size > 0
+      ? "📦 Estimated size: <b>" + formatBytes(result.estimated_size) + "</b> · " +
+        escapeHtml(result.size_confidence || "estimated") + "\n"
+      : "📦 Estimated size: <b>Unknown</b> · Will measure during download\n";
     const caption = "🎬 <b>" + escapeHtml(result.title) + "</b>\n\n" +
       "🌐 Source: <b>" + escapeHtml(result.site) + "</b>\n" +
+      estimatedSizeLine +
+      (result.estimated_size > 0 && result.estimated_size > 1_950_000_000
+        ? "✂️ Telegram splitting will likely be required\n" : "") +
       "🟢 Link resolved successfully\n\nChoose Download to start.";
     const keyboard = new InlineKeyboard().text("⬇️ Download", "download:" + id);
     if (result.thumbnail) {
@@ -275,12 +282,28 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     // One Telegram progress edit at most every 4 seconds. Set the timestamp
     // before awaiting the API call so bursts cannot overlap into extra edits.
     let lastUpdate = Date.now();
+    let estimatedSize = Number(session.result.estimated_size || 0);
+    let sizeConfidence = session.result.size_confidence || "unknown";
     const handle = runFetchJav("download", session.url, storage, async event => {
       const now = Date.now();
-      if (now - lastUpdate < 4000) return;
-      lastUpdate = now;
       const source = escapeHtml(new URL(session.url).hostname);
       const title = escapeHtml(session.result.title || "Video download");
+      if (event.event === "size") {
+        estimatedSize = Number(event.estimated_size || 0);
+        sizeConfidence = event.confidence || "unknown";
+        lastUpdate = now;
+        await updateStatus(
+          "🔎 <b>FETCHJAV · SIZE DETECTED</b>\n" +
+          "━━━━━━━━━━━━━━━━━━━━\n" +
+          "📄 <b>" + title + "</b>\n" +
+          "📦 Estimated size: <b>" + (estimatedSize > 0 ? formatBytes(estimatedSize) : "Unknown") + "</b>\n" +
+          "🎯 Confidence: <b>" + escapeHtml(sizeConfidence) + "</b>\n" +
+          (estimatedSize > 1_950_000_000 ? "✂️ Telegram splitting will likely be required\n" : "") +
+          "━━━━━━━━━━━━━━━━━━━━\n<i>Preparing video segments…</i>");
+        return;
+      }
+      if (now - lastUpdate < 4000) return;
+      lastUpdate = now;
       if (event.event === "phase") {
         if (event.phase === "merging") {
           const percent = event.total > 0
@@ -315,7 +338,8 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         "━━━━━━━━━━━━━━━━━━━━\n" +
         "📄 <b>" + title + "</b>\n\n" +
         "📊 <b>Progress</b>  <code>" + percent + "%</code>\n" +
-        "<code>" + progressBar(event.current, event.total) + "</code>\n\n" +
+        "<code>" + progressBar(event.current, event.total) + "</code>\n" +
+        "📦 <b>Estimated size</b>  <code>" + (estimatedSize > 0 ? formatBytes(estimatedSize) : "Unknown") + "</code>\n\n" +
         "🧩 <b>Segments</b>  <code>" + event.current.toLocaleString("en-US") +
         " / " + event.total.toLocaleString("en-US") + "</code>\n" +
         "⚡ <b>Speed</b>  <code>" + speed + "</code>\n" +
@@ -333,6 +357,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
       "\n📦 " + formatBytes(file.size) +
       "\n🎞 " + file.width + "×" + file.height +
       "\n⏱ " + formatDuration(file.duration) +
+      (file.estimated_size > 0 ? "\n📐 Estimate: " + formatBytes(file.estimated_size) : "") +
       "\n\n⏳ Waiting for Telegram upload…");
     console.log("[FetchJAV] Upload queued. Active: " + uploadQueue.pending + ", waiting: " + uploadQueue.size);
     await uploadQueue.add(async () => {
@@ -362,8 +387,23 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         const telegramParts = split.parts;
 
         if (doTelegram) {
-          if (telegramParts.length > 1)
-            await updateStatus("✂️ <b>VIDEO SPLIT COMPLETE</b>\n\n📦 " + telegramParts.length + " Telegram-safe parts created. Uploading to the dump channel…");
+          if (telegramParts.length > 1) {
+            const destinationLabel = dumpChannel && dumpChannel !== "off"
+              ? "configured dump channel" : "this chat";
+            const splitNotice =
+              "✂️ <b>FETCHJAV · TELEGRAM SPLIT REQUIRED</b>\n" +
+              "━━━━━━━━━━━━━━━━━━━━\n" +
+              "📄 <b>" + escapeHtml(file.title) + "</b>\n" +
+              "📦 Original size: <b>" + formatBytes(file.size) + "</b>\n" +
+              "🧩 Parts created: <b>" + telegramParts.length + "</b>\n" +
+              "📏 Maximum part size: <b>" + formatBytes(1_950_000_000) + "</b>\n" +
+              "🎯 Destination: <b>" + destinationLabel + "</b>\n" +
+              "━━━━━━━━━━━━━━━━━━━━\n<i>Uploading all parts in order…</i>";
+            // A separate Telegram message makes the split event visible even
+            // when the live progress message is edited repeatedly.
+            await ctx.api.sendMessage(ctx.chat.id, splitNotice, { parse_mode: "HTML" });
+            await updateStatus(splitNotice);
+          }
           for (let partIndex = 0; partIndex < telegramParts.length; partIndex++) {
             const part = telegramParts[partIndex];
             const partLabel = telegramParts.length > 1 ? " · Part " + (partIndex + 1) + "/" + telegramParts.length : "";
