@@ -417,11 +417,11 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
                 const speed = sent / elapsed;
                 const eta = speed > 0 ? (total - sent) / speed : 0;
                 void updateStatus(
-                  "☁️ <b>FETCHJAV</b>  <code>FILENEXT UPLOAD</code>\\n" +
-                  "━━━━━━━━━━━━━━━━━━━━\\n" +
-                  "📄 <b>" + escapeHtml(file.title) + "</b>\\n" +
-                  "📦 <code>" + formatBytes(sent) + " / " + formatBytes(total) + "</code>\\n" +
-                  "📊 <code>" + progressBar(sent, total) + "</code>\\n" +
+                  "☁️ <b>FETCHJAV</b>  <code>FILENEXT UPLOAD</code>\n" +
+                  "━━━━━━━━━━━━━━━━━━━━\n" +
+                  "📄 <b>" + escapeHtml(file.title) + "</b>\n" +
+                  "📦 <code>" + formatBytes(sent) + " / " + formatBytes(total) + "</code>\n" +
+                  "📊 <code>" + progressBar(sent, total) + "</code>\n" +
                   "⚡ <b>" + formatBytes(speed) + "/s</b> · ETA <b>" + formatDuration(eta) + "</b>"
                 ).catch(() => {});
               }
@@ -520,15 +520,15 @@ bot.command("help", async ctx => {
 });
 function settingsHomeText() {
   const destination = { telegram: "Telegram only", filenext: "FileNext only", both: "Telegram + FileNext" }[uploadDestination] || "Telegram only";
-  return "⚙️ <b>FETCHJAV SETTINGS</b>\\n━━━━━━━━━━━━━━━━━━━━\\n" +
-    "📤 <b>Delivery</b>\\n" +
-    "Destination: <b>" + destination + "</b>\\n" +
-    "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\\n\\n" +
-    "📡 <b>Telegram</b>\\n" +
-    "Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\\n\\n" +
-    "☁️ <b>FileNext</b>\\n" +
+  return "⚙️ <b>FETCHJAV SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "📤 <b>Delivery</b>\n" +
+    "Destination: <b>" + destination + "</b>\n" +
+    "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\n\n" +
+    "📡 <b>Telegram</b>\n" +
+    "Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\n\n" +
+    "☁️ <b>FileNext</b>\n" +
     "API keys: <b>" + fileNext.keyCount + "</b> · Link chat: <code>" +
-    escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Current chat") + "</code>\\n\\n" +
+    escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Current chat") + "</code>\n\n" +
     "Choose a section below to change its settings.";
 }
 function settingsHomeKeyboard() {
@@ -538,9 +538,9 @@ function settingsHomeKeyboard() {
     .text("☁️ FileNext", "settings:filenext");
 }
 function workerSettingsText() {
-  return "⚙️ <b>WORKER SETTINGS</b>\\n━━━━━━━━━━━━━━━━━━━━\\n" +
-    "⬇️ Download workers: <b>" + downloadQueue.concurrency + "/3</b>\\n" +
-    "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\\n\\n" +
+  return "⚙️ <b>WORKER SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "⬇️ Download workers: <b>" + downloadQueue.concurrency + "/3</b>\n" +
+    "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n\n" +
     "<i>Default: 2 + 2 · Maximum: 3 + 3</i>";
 }
 function workerSettingsKeyboard() {
@@ -552,9 +552,9 @@ function workerSettingsKeyboard() {
     .text("‹ Back to settings", "settings:home");
 }
 function deliverySettingsText() {
-  return "📤 <b>DELIVERY SETTINGS</b>\\n━━━━━━━━━━━━━━━━━━━━\\n" +
-    "Selected destination: <b>" + ({ telegram: "Telegram only", filenext: "FileNext only", both: "Telegram + FileNext" }[uploadDestination] || "Telegram only") + "</b>\\n\\n" +
-    "📡 Telegram dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\\n\\n" +
+  return "📤 <b>DELIVERY SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "Selected destination: <b>" + ({ telegram: "Telegram only", filenext: "FileNext only", both: "Telegram + FileNext" }[uploadDestination] || "Telegram only") + "</b>\n\n" +
+    "📡 Telegram dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\n\n" +
     "Choose where completed videos should be delivered.";
 }
 function deliverySettingsKeyboard() {
@@ -566,9 +566,9 @@ function deliverySettingsKeyboard() {
     .text("‹ Back to settings", "settings:home");
 }
 function fileNextSettingsText() {
-  return "☁️ <b>FILENEXT SETTINGS</b>\\n━━━━━━━━━━━━━━━━━━━━\\n" +
-    "🔑 Configured API keys: <b>" + fileNext.keyCount + "</b>\\n" +
-    "💬 Link-card chat: <code>" + escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Current chat") + "</code>\\n\\n" +
+  return "☁️ <b>FILENEXT SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "🔑 Configured API keys: <b>" + fileNext.keyCount + "</b>\n" +
+    "💬 Link-card chat: <code>" + escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Current chat") + "</code>\n\n" +
     "FileNext receives the original video as one upload. Telegram splitting is independent.";
 }
 function fileNextSettingsKeyboard() {
@@ -589,7 +589,7 @@ bot.callbackQuery(/^settings:(home|workers|delivery|filenext)$/, async ctx => {
   const [render, keyboard] = views[page];
   await ctx.answerCallbackQuery();
   await safeEdit(ctx, ctx.callbackQuery.message.message_id, render(), { reply_markup: keyboard() });
-}
+});
 bot.callbackQuery("dumpchannel:set", async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   pendingDumpChannels.add(String(ctx.from.id));
@@ -620,9 +620,9 @@ bot.callbackQuery("filenextkeys:set", async ctx => {
   pendingFileNextKeys.add(String(ctx.from.id));
   await ctx.answerCallbackQuery();
   await ctx.reply(
-    "🔐 <b>Set FileNext API keys</b>\\n\\n" +
-    "Send one API key, or multiple keys separated by commas or new lines.\\n" +
-    "They will be saved to your private GitHub database and will not be displayed again.\\n\\n" +
+    "🔐 <b>Set FileNext API keys</b>\n\n" +
+    "Send one API key, or multiple keys separated by commas or new lines.\n" +
+    "They will be saved to your private GitHub database and will not be displayed again.\n\n" +
     "Send <code>/cancel</code> to abort. Delete your key message after it is processed.",
     { parse_mode: "HTML" }
   );
@@ -635,10 +635,7 @@ bot.callbackQuery("filenextchat:set", async ctx => {
 });
 bot.command("settings", async ctx => {
   if (!allowed(ctx)) return;
-  await ctx.reply(workerSettingsText(), {
-    parse_mode: "HTML",
-    reply_markup: workerSettingsKeyboard()
-  });
+  await ctx.reply(settingsHomeText(), { parse_mode: "HTML", reply_markup: settingsHomeKeyboard() });
 });
 function autoDashboardText(state) {
   const jobs = [...state.jobs.values()];
@@ -900,7 +897,7 @@ bot.on("message:text", async ctx => {
             return ctx.reply("The bot must be an administrator with permission to post in that chat.");
         }
         fileNextChat = String(chat.id);
-      } catch (error) { return ctx.reply("Could not verify that chat. Add the bot to it first.\\n" + String(error.message).slice(0, 300)); }
+      } catch (error) { return ctx.reply("Could not verify that chat. Add the bot to it first.\n" + String(error.message).slice(0, 300)); }
     }
     try {
       await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, updated_at: new Date().toISOString() });
@@ -921,7 +918,7 @@ bot.on("message:text", async ctx => {
         if (!["administrator", "creator"].includes(member.status) || (chat.type === "channel" && member.status === "administrator" && member.can_post_messages === false))
           return ctx.reply("The bot must be an administrator with permission to post in that channel.");
         dumpChannel = String(chat.id);
-      } catch (error) { return ctx.reply("Could not verify that channel. Add the bot as an administrator first.\\n" + String(error.message).slice(0, 300)); }
+      } catch (error) { return ctx.reply("Could not verify that channel. Add the bot as an administrator first.\n" + String(error.message).slice(0, 300)); }
     }
     try {
       await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, updated_at: new Date().toISOString() });
