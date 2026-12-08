@@ -901,7 +901,7 @@ bot.on("message:text", async ctx => {
     }
     try {
       await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, updated_at: new Date().toISOString() });
-      return ctx.reply(deliverySettingsText(), { parse_mode: "HTML", reply_markup: deliverySettingsKeyboard() });
+      return ctx.reply(fileNextSettingsText(), { parse_mode: "HTML", reply_markup: fileNextSettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save FileNext chat: " + String(error.message).slice(0, 300)); }
   }
   if (pendingDumpChannels.has(String(ctx.from.id))) {
@@ -922,7 +922,7 @@ bot.on("message:text", async ctx => {
     }
     try {
       await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, updated_at: new Date().toISOString() });
-      return ctx.reply(fileNextSettingsText(), { parse_mode: "HTML", reply_markup: fileNextSettingsKeyboard() });
+      return ctx.reply(deliverySettingsText(), { parse_mode: "HTML", reply_markup: deliverySettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save dump channel: " + String(error.message).slice(0, 300)); }
   }
   const pendingBatchId = pendingListingCounts.get(String(ctx.from.id));
