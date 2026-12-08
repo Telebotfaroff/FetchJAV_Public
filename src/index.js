@@ -1123,7 +1123,7 @@ bot.on("message:text", async ctx => {
     }
     try {
       await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, assembly_workers: assemblyQueue.concurrency,
-      assembly_workers: assemblyQueue.concurrency, upload_workers: uploadQueue.concurrency, segment_workers: segmentWorkers, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
+      upload_workers: uploadQueue.concurrency, segment_workers: segmentWorkers, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
       return ctx.reply(fileNextSettingsText(), { parse_mode: "HTML", reply_markup: fileNextSettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save FileNext chat: " + String(error.message).slice(0, 300)); }
   }
