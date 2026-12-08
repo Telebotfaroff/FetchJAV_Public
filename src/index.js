@@ -750,6 +750,7 @@ bot.callbackQuery(/^filenextworkers:(\d+)$/, async ctx => {
   try {
     await store.saveWorkerSettings({
       download_workers: downloadQueue.concurrency,
+      assembly_workers: assemblyQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
       segment_workers: segmentWorkers,
       filenext_chunk_workers: fileNextChunkWorkers,
@@ -786,6 +787,7 @@ bot.callbackQuery(/^destination:(telegram|filenext|both)$/, async ctx => {
   try {
     await store.saveWorkerSettings({
       download_workers: downloadQueue.concurrency,
+      assembly_workers: assemblyQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
       segment_workers: segmentWorkers,
       dump_channel: dumpChannel,
@@ -824,7 +826,7 @@ function autoDashboardText(state) {
   const queued = jobs.filter(job => job.status.includes("QUEUED")).length;
   const lines = ["🤖 <b>FETCHJAV AUTOPILOT</b>  🟢 <b>RUNNING</b>", "━━━━━━━━━━━━━━━━━━━━",
     "🌐 Source: <code>missav.ws</code>", "📄 Pages scanned: <b>" + (state.scanned || 0) + "</b> · ♻️ Duplicates: <b>" + (state.duplicates || 0) + "</b>",
-    "⬇️ Downloads: <b>" + downloadQueue.pending + "/" + downloadQueue.concurrency + "</b> · ⬆️ Uploads: <b>" + uploadQueue.pending + "/" + uploadQueue.concurrency + "</b>",
+    "⬇️ Downloads: <b>" + downloadQueue.pending + "/" + downloadQueue.concurrency + "</b> · ⬆️ Uploads: <b>" + assemblyQueue.pending + "/" + assemblyQueue.concurrency + " assembly · ⬆️ " + uploadQueue.pending + "/" + uploadQueue.concurrency + "</b>",
     "🟡 Queued: <b>" + queued + "</b> · 🎉 Completed: <b>" + (state.completed || 0) + "</b>"];
   for (const job of jobs.slice(0, 4)) { lines.push("━━━━━━━━━━━━━━━━━━━━"); lines.push("📄 <b>" + escapeHtml(job.title).slice(0, 150) + "</b>"); lines.push(job.status.slice(0, 650)); }
   if (!jobs.length) lines.push("⏳ Waiting for the next available task…");
@@ -852,7 +854,8 @@ async function runAuto(ctx, state) {
     while (state.running) {
       while (state.running && (
         downloadQueue.size + downloadQueue.pending >= downloadQueue.concurrency * 2 ||
-        uploadQueue.size + uploadQueue.pending >= uploadQueue.concurrency * 2
+        uploadQueue.size + uploadQueue.pending >= uploadQueue.concurrency * 2 ||
+        assemblyQueue.size + assemblyQueue.pending >= assemblyQueue.concurrency * 2
       )) await sleep(5000);
       if (!state.running) break;
 
@@ -930,7 +933,7 @@ bot.command("auto", async ctx => {
     return ctx.reply(
       "🤖 <b>AUTOPILOT RUNNING</b>\n⬇️ Downloads: " + downloadQueue.pending +
       "/" + downloadQueue.concurrency + " active · " + downloadQueue.size + " waiting" +
-      "\n⬆️ Uploads: " + uploadQueue.pending + "/" + uploadQueue.concurrency +
+      "\n⬆️ Uploads: " + assemblyQueue.pending + "/" + assemblyQueue.concurrency + " assembly · ⬆️ " + uploadQueue.pending + "/" + uploadQueue.concurrency +
       " active · " + uploadQueue.size + " waiting",
       { parse_mode: "HTML" }
     );
@@ -975,6 +978,7 @@ bot.callbackQuery(/^defaultquality:(highest|1080|720|480|360)$/, async ctx => {
   try {
     await store.saveWorkerSettings({
       download_workers: downloadQueue.concurrency,
+      assembly_workers: assemblyQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
       segment_workers: segmentWorkers,
       dump_channel: dumpChannel,
@@ -1008,6 +1012,7 @@ bot.callbackQuery(/^workers:(download|assembly|upload|segments):(\d+)$/, async c
   try {
     await store.saveWorkerSettings({
       download_workers: downloadQueue.concurrency,
+      assembly_workers: assemblyQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
       segment_workers: segmentWorkers,
       dump_channel: dumpChannel,
@@ -1020,7 +1025,7 @@ bot.callbackQuery(/^workers:(download|assembly|upload|segments):(\d+)$/, async c
       reply_markup: workerSettingsKeyboard()
     });
     console.log("[FetchJAV] Worker settings saved: downloads=" +
-      downloadQueue.concurrency + ", uploads=" + uploadQueue.concurrency +
+      downloadQueue.concurrency + ", assembly=" + assemblyQueue.concurrency + ", uploads=" + uploadQueue.concurrency +
       ", segments_per_video=" + segmentWorkers);
   } catch (error) {
     console.error("[FetchJAV] Could not persist worker settings:", error);
@@ -1114,7 +1119,8 @@ bot.on("message:text", async ctx => {
       } catch (error) { return ctx.reply("Could not verify that chat. Add the bot to it first.\n" + String(error.message).slice(0, 300)); }
     }
     try {
-      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, segment_workers: segmentWorkers, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, assembly_workers: assemblyQueue.concurrency,
+      assembly_workers: assemblyQueue.concurrency, upload_workers: uploadQueue.concurrency, segment_workers: segmentWorkers, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
       return ctx.reply(fileNextSettingsText(), { parse_mode: "HTML", reply_markup: fileNextSettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save FileNext chat: " + String(error.message).slice(0, 300)); }
   }
@@ -1135,7 +1141,8 @@ bot.on("message:text", async ctx => {
       } catch (error) { return ctx.reply("Could not verify that channel. Add the bot as an administrator first.\n" + String(error.message).slice(0, 300)); }
     }
     try {
-      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, segment_workers: segmentWorkers, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, assembly_workers: assemblyQueue.concurrency,
+      assembly_workers: assemblyQueue.concurrency, upload_workers: uploadQueue.concurrency, segment_workers: segmentWorkers, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
       return ctx.reply(deliverySettingsText(), { parse_mode: "HTML", reply_markup: deliverySettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save dump channel: " + String(error.message).slice(0, 300)); }
   }
