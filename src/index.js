@@ -437,7 +437,10 @@ function workerSettingsText() {
   return "⚙️ <b>FETCHJAV · WORKER SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "⬇️ Download workers: <b>" + downloadQueue.concurrency + "/3</b>\n" +
     "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n" +
-    "📡 Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Off · current chat") + "</code>\n\n" +
+    "📡 Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Off · current chat") + "</code>\n" +
+    "🎯 Upload destination: <b>" + ({ telegram: "Telegram dump", filenext: "FileNext link", both: "Both" }[uploadDestination] || "Telegram dump") + "</b>\n" +
+    "🔗 FileNext chat: <code>" + escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Off · current chat") + "</code>\n" +
+    "🔑 FileNext keys: <b>" + fileNext.keyCount + "</b>\n\n" +
     "Default: 2 download + 2 upload\n" +
     "Maximum: 3 download + 3 upload\n\n" +
     "Choose each worker limit independently.";
@@ -448,7 +451,9 @@ function workerSettingsKeyboard() {
     .text("＋", "workers:download:" + Math.min(3, downloadQueue.concurrency + 1)).row()
     .text("⬆️ Upload −", "workers:upload:" + Math.max(1, uploadQueue.concurrency - 1))
     .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1)).row()
-    .text("📡 Set dump channel", "dumpchannel:set");
+    .text("📡 Set dump channel", "dumpchannel:set").row()
+    .text("🎯 Telegram", "destination:telegram").text("🔗 FileNext", "destination:filenext").text("🌐 Both", "destination:both").row()
+    .text("💬 Set FileNext chat", "filenextchat:set");
 }
 bot.callbackQuery("dumpchannel:set", async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
@@ -620,6 +625,8 @@ bot.callbackQuery(/^workers:(download|upload):([1-3])$/, async ctx => {
       download_workers: downloadQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
       dump_channel: dumpChannel,
+      upload_destination: uploadDestination,
+      filenext_chat: fileNextChat,
       updated_at: new Date().toISOString()
     });
     await safeEdit(ctx, ctx.callbackQuery.message.message_id, workerSettingsText(), {
@@ -699,7 +706,7 @@ bot.on("message:text", async ctx => {
       } catch (error) { return ctx.reply("Could not verify that channel. Add the bot as an administrator first.\\n" + String(error.message).slice(0, 300)); }
     }
     try {
-      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, updated_at: new Date().toISOString() });
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, updated_at: new Date().toISOString() });
       return ctx.reply(workerSettingsText(), { parse_mode: "HTML", reply_markup: workerSettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save dump channel: " + String(error.message).slice(0, 300)); }
   }
