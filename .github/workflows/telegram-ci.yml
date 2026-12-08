@@ -31,4 +31,4 @@ jobs:
           node --input-type=module -e "import('./src/services/filenext.js').then(({ FileNextClient }) => { if (!new FileNextClient('test-key').isConfigured) process.exit(1); })"
       - name: Check Python syntax
         run: |
-          python -m py_compile worker/fetchjav_task.py worker/wzgram_uploader.py
+          python -m py_compile worker/fetchjav_task.py worker/wzgram_uploader.py M3U8Sites/M3U8Crawler.py M3U8Sites/SiteJableTV.py M3U8Sites/SiteMissAV.py
