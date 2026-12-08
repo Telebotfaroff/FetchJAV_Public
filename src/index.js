@@ -30,6 +30,7 @@ let defaultQuality = VALID_DEFAULT_QUALITIES.has(String(savedWorkerSettings.defa
 const defaultQualityLabel = value => value === "highest" ? "Best available" : value + "p";
 const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 3, 2);
 const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 3, 2);
+let segmentWorkers = clamp(savedWorkerSettings.segment_workers ?? process.env.MAX_WORKERS_PER_VIDEO, 1, 16, 4);
 let dumpChannel = savedWorkerSettings.dump_channel ?? process.env.UPLOAD_CHAT_ID ?? "";
 let uploadDestination = savedWorkerSettings.upload_destination ?? "telegram";
 let fileNextChat = savedWorkerSettings.filenext_chat ?? "off";
@@ -392,7 +393,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         "🌐 <b>Source</b>  <code>" + source + "</code>\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
         "<i>Downloading video segments…</i>");
-    }, { quality });
+    }, { quality, workers: segmentWorkers });
     state.handle = handle;
     if (state.cancelled) handle.cancel();
     const file = await handle.promise;
@@ -610,7 +611,8 @@ function settingsHomeText() {
     "📤 <b>Delivery</b>\n" +
     "Destination: <b>" + destination + "</b>\n" +
     "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\n" +
-    "🎞 <b>Default quality:</b> " + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n\n" +
+    "🧩 <b>Segments per video:</b> " + segmentWorkers + "/16\n" +
+    "🎞 <b>Default quality:</b>  + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n\n" +
     "📡 <b>Telegram</b>\n" +
     "Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\n\n" +
     "☁️ <b>FileNext</b>\n" +
@@ -650,8 +652,9 @@ function qualitySettingsKeyboard() {
 function workerSettingsText() {
   return "⚙️ <b>WORKER SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "⬇️ Download workers: <b>" + downloadQueue.concurrency + "/3</b>\n" +
-    "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n\n" +
-    "<i>Default: 2 + 2 · Maximum: 3 + 3</i>";
+    "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n" +
+    "🧩 Segment workers per video: <b>" + segmentWorkers + "/16</b>\n\n" +
+    "<i>Download/upload workers control simultaneous videos and uploads. Segment workers control parallel media requests inside each video. Higher values may not always be faster. Changes apply to new downloads.</i>";
 }
 function workerSettingsKeyboard() {
   return new InlineKeyboard()
@@ -659,6 +662,8 @@ function workerSettingsKeyboard() {
     .text("＋", "workers:download:" + Math.min(3, downloadQueue.concurrency + 1)).row()
     .text("⬆️ Upload −", "workers:upload:" + Math.max(1, uploadQueue.concurrency - 1))
     .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1)).row()
+    .text("🧩 Segments −", "workers:segments:" + Math.max(1, segmentWorkers - 1))
+    .text("＋", "workers:segments:" + Math.min(16, segmentWorkers + 1)).row()
     .text("‹ Back to settings", "settings:home");
 }
 function deliverySettingsText() {
@@ -718,6 +723,7 @@ bot.callbackQuery(/^destination:(telegram|filenext|both)$/, async ctx => {
     await store.saveWorkerSettings({
       download_workers: downloadQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
+      segment_workers: segmentWorkers,
       dump_channel: dumpChannel,
       upload_destination: uploadDestination,
       filenext_chat: fileNextChat,
@@ -890,6 +896,7 @@ bot.command("status", async ctx => {
     "/" + downloadQueue.concurrency + "</b> active · " + downloadQueue.size + " queued" +
     "\n⬆️ Uploads: <b>" + uploadQueue.pending +
     "/" + uploadQueue.concurrency + "</b> active · " + uploadQueue.size + " queued" +
+    "\n🧩 Segment workers per video: <b>" + segmentWorkers + "</b>" +
     "\n🎯 Destination: <b>" + ({ telegram: "Telegram", filenext: "FileNext", both: "Both" }[uploadDestination] || "Telegram") + "</b>" +
     "\n\nUse /settings to configure workers and destinations.",
     { parse_mode: "HTML" }
@@ -905,6 +912,7 @@ bot.callbackQuery(/^defaultquality:(highest|1080|720|480|360)$/, async ctx => {
     await store.saveWorkerSettings({
       download_workers: downloadQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
+      segment_workers: segmentWorkers,
       dump_channel: dumpChannel,
       upload_destination: uploadDestination,
       filenext_chat: fileNextChat,
@@ -921,17 +929,22 @@ bot.callbackQuery(/^defaultquality:(highest|1080|720|480|360)$/, async ctx => {
     await ctx.reply("⚠️ Could not save default quality: " + String(error.message).slice(0, 300));
   }
 });
-bot.callbackQuery(/^workers:(download|upload):([1-3])$/, async ctx => {
+bot.callbackQuery(/^workers:(download|upload|segments):(\d+)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  const [, type, rawValue] = ctx.callbackQuery.data.match(/^workers:(download|upload):([1-3])$/);
+  const [, type, rawValue] = ctx.callbackQuery.data.match(/^workers:(download|upload|segments):(\d+)$/);
   const value = Number(rawValue);
+  const max = type === "segments" ? 16 : 3;
+  if (!Number.isInteger(value) || value < 1 || value > max)
+    return ctx.answerCallbackQuery({ text: "Invalid worker count.", show_alert: true });
   await ctx.answerCallbackQuery({ text: "Saving worker settings…" });
   if (type === "download") downloadQueue.concurrency = value;
-  else uploadQueue.concurrency = value;
+  else if (type === "upload") uploadQueue.concurrency = value;
+  else segmentWorkers = value;
   try {
     await store.saveWorkerSettings({
       download_workers: downloadQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
+      segment_workers: segmentWorkers,
       dump_channel: dumpChannel,
       upload_destination: uploadDestination,
       filenext_chat: fileNextChat,
@@ -942,7 +955,8 @@ bot.callbackQuery(/^workers:(download|upload):([1-3])$/, async ctx => {
       reply_markup: workerSettingsKeyboard()
     });
     console.log("[FetchJAV] Worker settings saved: downloads=" +
-      downloadQueue.concurrency + ", uploads=" + uploadQueue.concurrency);
+      downloadQueue.concurrency + ", uploads=" + uploadQueue.concurrency +
+      ", segments_per_video=" + segmentWorkers);
   } catch (error) {
     console.error("[FetchJAV] Could not persist worker settings:", error);
     await ctx.reply("⚠️ Worker limits changed for this session, but saving to the private database failed: " +
@@ -1035,7 +1049,7 @@ bot.on("message:text", async ctx => {
       } catch (error) { return ctx.reply("Could not verify that chat. Add the bot to it first.\n" + String(error.message).slice(0, 300)); }
     }
     try {
-      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, segment_workers: segmentWorkers, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
       return ctx.reply(fileNextSettingsText(), { parse_mode: "HTML", reply_markup: fileNextSettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save FileNext chat: " + String(error.message).slice(0, 300)); }
   }
@@ -1056,7 +1070,7 @@ bot.on("message:text", async ctx => {
       } catch (error) { return ctx.reply("Could not verify that channel. Add the bot as an administrator first.\n" + String(error.message).slice(0, 300)); }
     }
     try {
-      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, segment_workers: segmentWorkers, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
       return ctx.reply(deliverySettingsText(), { parse_mode: "HTML", reply_markup: deliverySettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save dump channel: " + String(error.message).slice(0, 300)); }
   }
