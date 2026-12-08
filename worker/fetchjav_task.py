@@ -115,7 +115,7 @@ def main():
                  size_method=site._size_method,
                  quality_options=quality_options)
             return
-        if mode != "download":
+        if mode not in ("download", "assemble"):
             raise RuntimeError("Unknown task mode")
 
         site._progress_callback = lambda current, total, speed: emit(
@@ -125,14 +125,28 @@ def main():
         site._size_callback = lambda size, confidence, method: emit(
             "size", estimated_size=size, confidence=confidence, method=method)
         site._max_workers = workers
-        ok = site.start_download()
+        if mode == "download":
+            ok = site.download_segments_only()
+            if not ok:
+                raise RuntimeError("Segment download was cancelled")
+            emit("result", stage="segments", title=title,
+                 segment_dir=site._temp_folder,
+                 expected_segments=len(site._tsList),
+                 thumbnail=thumbnail or "",
+                 estimated_size=site._estimated_size_bytes,
+                 size_confidence=site._size_confidence,
+                 size_method=site._size_method)
+            return
+
+        emit("phase", phase="merging", current=0, total=1)
+        ok = site.assemble_existing_segments()
         if not ok:
-            raise RuntimeError("Download was cancelled")
+            raise RuntimeError("Assembly was cancelled")
         video_path = site._get_video_savename()
         if not os.path.isfile(video_path) or os.path.getsize(video_path) == 0:
-            raise RuntimeError("Downloader finished without producing an MP4")
+            raise RuntimeError("Assembly finished without producing an MP4")
         metadata = probe(video_path)
-        emit("result", title=title, path=video_path,
+        emit("result", stage="assembled", title=title, path=video_path,
              thumbnail=thumbnail or "", size=os.path.getsize(video_path),
              estimated_size=site._estimated_size_bytes,
              size_confidence=site._size_confidence,
