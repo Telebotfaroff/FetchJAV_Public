@@ -146,10 +146,14 @@ function listingKeyboard(batchId, batch, page) {
   keyboard.text("☑ Select page", "listselectpage:" + batchId + ":" + page)
     .text("Clear", "listclear:" + batchId).row();
   if (selectedCount) keyboard.text("🚀 Queue selected (" + selectedCount + ")", "listselected:" + batchId).row();
-  keyboard.text("⚡ Queue all new (" + batch.entries.length + ")", "listcount:" + batchId + ":" + batch.entries.length).row();
-  keyboard.text("5", "listcount:" + batchId + ":5").text("10", "listcount:" + batchId + ":10")
-    .text("20", "listcount:" + batchId + ":20").text("50", "listcount:" + batchId + ":50").row();
-  keyboard.text("✍️ Custom quantity", "listcustom:" + batchId);
+  if (batch.entries.length) {
+    keyboard.text("⚡ Queue all new (" + batch.entries.length + ")", "listcount:" + batchId + ":" + batch.entries.length).row();
+    keyboard.text("5", "listcount:" + batchId + ":5").text("10", "listcount:" + batchId + ":10")
+      .text("20", "listcount:" + batchId + ":20").text("50", "listcount:" + batchId + ":50").row();
+    keyboard.text("✍️ Custom quantity", "listcustom:" + batchId);
+  } else {
+    keyboard.text(batch.scanDone ? "No new videos found" : "🔄 Scanning more pages…", "listingnoop");
+  }
   return keyboard;
 }
 function qualityKeyboard(sessionId, options = []) {
@@ -307,75 +311,198 @@ async function queueListingCount(ctx, batchId, requested) {
   const selected = batch.entries.slice(0, count).filter(entry => sessions.has(entry.id));
   return queueListingEntries(ctx, batchId, selected);
 }
-async function inspectListing(ctx, url) {
-  const status = await ctx.reply("🔎 <b>FETCHJAV · SCANNING ALL LISTING PAGES</b>\n\nDiscovering pagination and checking upload history…", { parse_mode: "HTML" });
-  try {
-    let lastScanEdit = 0;
-    const result = await runFetchJav("list", url, storage, event => {
-      if (event.event !== "listing_progress") return;
-      const now = Date.now();
-      if (now - lastScanEdit < 3500) return;
-      lastScanEdit = now;
-      const phase = event.stage === "page_start" ? "FETCHING LISTING PAGE" : "PAGE RECEIVED";
-      void safeEdit(ctx, status.message_id,
-        "🔎 <b>FETCHJAV · SCANNING MISSAV</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-        "🌐 <code>" + escapeHtml(new URL(url).hostname) + "</code>\n" +
-        "📄 " + phase + " <b>" + event.page + "</b> / " + event.max_pages + "\n" +
-        "🎬 Videos discovered: <b>" + event.found + "</b>\n\n" +
-        "<i>Pagination scan is active…</i>");
-    }).promise;
-    const videos = result.videos || [];
-    if (!videos.length) return safeEdit(ctx, status.message_id, "📭 <b>NO VIDEOS FOUND</b>\n\nNo videos were found across listing pagination.");
-    const entries = [];
-    let duplicates = 0;
-    let checkedHistory = 0;
-    let lastHistoryEdit = 0;
-    for (const video of videos) {
-      checkedHistory++;
-      if (video.url) {
-        const identity = identifyVideo(video.url);
-        if (identity.code && activeCodes.has(identity.code)) {
-          duplicates++;
-        } else {
-          let previous;
-          try {
-            previous = await store.isUploaded(identity.code, video.url);
-          } catch (error) {
-            console.error("[FetchJAV] Listing duplicate check failed:", error.message);
-          }
-          if (previous) {
-            duplicates++;
-          } else {
-            const id = randomUUID();
-            sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url: video.url,
-              result: { title: video.title || identity.code || "MissAV video", thumbnail: video.thumbnail || "", site: "MissAV" }, identity });
-            entries.push({ id, title: video.title || identity.code || "MissAV video", code: identity.code || "Video" });
-          }
-        }
-      }
-      const now = Date.now();
-      if (checkedHistory === 1 || checkedHistory === videos.length || now - lastHistoryEdit >= 3500) {
-        lastHistoryEdit = now;
-        await safeEdit(ctx, status.message_id,
-          "🔎 <b>FETCHJAV · CHECKING UPLOAD HISTORY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-          "📄 Listing pages scanned: <b>" + (result.pages_scanned || 1) + "</b>\n" +
-          "🎬 Videos checked: <b>" + checkedHistory + " / " + videos.length + "</b>\n" +
-          "🆕 New videos: <b>" + entries.length + "</b> · ♻️ Duplicates: <b>" + duplicates + "</b>\n\n" +
-          "<i>Comparing with your private upload history…</i>");
-      }
+async function refreshListingBatch(batchId, batch, force = false) {
+  if (!batch?.messageId || batch.refreshing) return;
+  const now = Date.now();
+  const interval = 4000;
+  if (!force && now - (batch.lastEditAt || 0) < interval) {
+    if (!batch.refreshTimer) {
+      batch.refreshTimer = setTimeout(() => {
+        batch.refreshTimer = null;
+        refreshListingBatch(batchId, batch).catch(error =>
+          console.error("[FetchJAV] Background listing refresh failed:", error.message));
+      }, Math.max(250, interval - (now - (batch.lastEditAt || 0))));
     }
-    if (!entries.length) return safeEdit(ctx, status.message_id, "♻️ <b>ALL VIDEOS ALREADY PROCESSED</b>\n\nScanned " +
-      (result.pages_scanned || 1) + " listing pages. No new videos remain.");
-    const batchId = randomUUID();
-    const batch = { chatId: ctx.chat.id, userId: ctx.from.id, entries, selectedIds: new Set(),
-      pagesScanned: result.pages_scanned || 1, duplicates, url };
-    listingBatches.set(batchId, batch);
-    await safeEdit(ctx, status.message_id, listingMessage(url, batch, 0), {
-      reply_markup: listingKeyboard(batchId, batch, 0)
-    });
-  } catch (error) {
-    await safeEdit(ctx, status.message_id, "❌ <b>MISSAV LISTING FAILED</b>\n\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
+    return;
   }
+  batch.refreshing = true;
+  batch.lastEditAt = now;
+  const page = Math.min(batch.currentPage || 0,
+    Math.max(0, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE) - 1));
+  batch.currentPage = page;
+  try {
+    await batch.api.editMessageText(batch.chatId, batch.messageId,
+      listingMessage(batch.url, batch, page), {
+        parse_mode: "HTML",
+        reply_markup: listingKeyboard(batchId, batch, page)
+      });
+  } catch (error) {
+    if (!String(error.message).includes("message is not modified"))
+      console.error("[FetchJAV] Background listing refresh failed:", error.message);
+  } finally {
+    batch.refreshing = false;
+  }
+}
+async function inspectListing(ctx, url) {
+  const status = await ctx.reply(
+    "🔎 <b>FETCHJAV · QUICK SCAN</b>\\n\\nFetching the first 2 pages now. The remaining pages will continue scanning in the background…",
+    { parse_mode: "HTML" }
+  );
+  let resolveInitial;
+  let rejectInitial;
+  const initialReady = new Promise((resolve, reject) => {
+    resolveInitial = resolve;
+    rejectInitial = reject;
+  });
+  let initialSettled = false;
+  let batchId = null;
+  let batch = null;
+  let pagesProcessed = 0;
+  let checkedHistory = 0;
+  let lastScanEdit = 0;
+  let processing = Promise.resolve();
+  const seenVideoUrls = new Set();
+
+  const finishInitial = () => {
+    if (!initialSettled) {
+      initialSettled = true;
+      resolveInitial();
+    }
+  };
+  const createBatch = async () => {
+    if (batch) return;
+    batchId = randomUUID();
+    batch = {
+      chatId: ctx.chat.id, userId: ctx.from.id, entries: [],
+      selectedIds: new Set(), pagesScanned: pagesProcessed, duplicates: 0,
+      url, messageId: status.message_id, api: ctx.api, scanDone: false,
+      currentPage: 0, lastEditAt: 0, refreshing: false, refreshTimer: null
+    };
+    listingBatches.set(batchId, batch);
+    await refreshListingBatch(batchId, batch, true);
+  };
+  const processPage = async event => {
+    pagesProcessed = Math.max(pagesProcessed, Number(event.page) || 0);
+    const videos = Array.isArray(event.videos) ? event.videos : [];
+    for (const video of videos) {
+      const videoUrl = video?.url;
+      if (!videoUrl || seenVideoUrls.has(videoUrl)) continue;
+      seenVideoUrls.add(videoUrl);
+      const identity = identifyVideo(videoUrl);
+      if (identity.code && activeCodes.has(identity.code)) {
+        if (batch) batch.duplicates++;
+        else pendingDuplicates++;
+        continue;
+      }
+      let previous = null;
+      try {
+        previous = await store.isUploaded(identity.code, videoUrl);
+      } catch (error) {
+        console.error("[FetchJAV] Listing duplicate check failed:", error.message);
+      }
+      checkedHistory++;
+      if (previous) {
+        if (batch) batch.duplicates++;
+        else pendingDuplicates++;
+        continue;
+      }
+      const id = randomUUID();
+      const title = video.title || identity.code || "MissAV video";
+      sessions.set(id, {
+        chatId: ctx.chat.id, userId: ctx.from.id, url: videoUrl,
+        result: { title, thumbnail: video.thumbnail || "", site: "MissAV" },
+        identity
+      });
+      const entry = { id, title, code: identity.code || "Video" };
+      if (batch) batch.entries.push(entry);
+      else pendingEntries.push(entry);
+    }
+    if (!batch && (pagesProcessed >= 2 || videos.length === 0)) {
+      await createBatch();
+      batch.entries.push(...pendingEntries);
+      batch.duplicates += pendingDuplicates;
+      pendingEntries = [];
+      pendingDuplicates = 0;
+      await refreshListingBatch(batchId, batch, true);
+      finishInitial();
+    } else if (batch) {
+      batch.pagesScanned = pagesProcessed;
+      await refreshListingBatch(batchId, batch);
+    }
+    const now = Date.now();
+    if (now - lastScanEdit >= 3500) {
+      lastScanEdit = now;
+      console.log("[FetchJAV][BULK] Background listing scan page " + pagesProcessed +
+        " · new " + (batch?.entries.length || pendingEntries.length) +
+        " · history checked " + checkedHistory);
+    }
+  };
+
+  let pendingEntries = [];
+  let pendingDuplicates = 0;
+  const scanner = runFetchJav("list", url, storage, event => {
+    if (event.event === "listing_progress") {
+      const now = Date.now();
+      if (now - lastScanEdit >= 3500 && !batch) {
+        lastScanEdit = now;
+        void safeEdit(ctx, status.message_id,
+          "🔎 <b>FETCHJAV · QUICK SCAN</b>\\n━━━━━━━━━━━━━━━━━━━━\\n" +
+          "🌐 <code>" + escapeHtml(new URL(url).hostname) + "</code>\\n" +
+          "📄 Page <b>" + event.page + "</b> / 300\\n" +
+          "🎬 Videos discovered: <b>" + event.found + "</b>\\n\\n" +
+          "<i>Preparing the first 2 pages…</i>");
+      }
+    } else if (event.event === "listing_page") {
+      processing = processing.then(() => processPage(event)).catch(error => {
+        console.error("[FetchJAV] Listing page processing failed:", error);
+        if (!batch) {
+          rejectInitial(error);
+          initialSettled = true;
+        }
+      });
+    }
+  });
+
+  scanner.promise.then(async result => {
+    await processing;
+    if (!batch) {
+      await createBatch();
+      batch.entries.push(...pendingEntries);
+      batch.duplicates += pendingDuplicates;
+      pendingEntries = [];
+      pendingDuplicates = 0;
+      await refreshListingBatch(batchId, batch, true);
+      finishInitial();
+    }
+    batch.pagesScanned = Math.max(batch.pagesScanned, result.pages_scanned || pagesProcessed);
+    batch.scanDone = true;
+    batch.maxPagesReached = Boolean(result.max_pages_reached);
+    await refreshListingBatch(batchId, batch, true);
+    if (!batch.entries.length) {
+      await batch.api.editMessageText(batch.chatId, batch.messageId,
+        "♻️ <b>SCAN COMPLETE · NO NEW VIDEOS</b>\\n\\nChecked <b>" +
+        batch.pagesScanned + "</b> listing pages. All discovered videos are already in your upload history.",
+        { parse_mode: "HTML" }).catch(() => {});
+    }
+  }).catch(async error => {
+    if (!batch) {
+      try {
+        await safeEdit(ctx, status.message_id,
+          "❌ <b>MISSAV LISTING FAILED</b>\\n\\n<code>" +
+          escapeHtml(String(error.message || error).slice(0, 600)) + "</code>");
+      } catch {}
+      if (!initialSettled) {
+        initialSettled = true;
+        rejectInitial(error);
+      }
+      return;
+    }
+    batch.scanDone = true;
+    batch.scanError = String(error.message || error);
+    await refreshListingBatch(batchId, batch, true);
+  });
+
+  await initialReady;
 }
 async function inspectUrl(ctx, url) {
   if (isMissAVListing(url)) return inspectListing(ctx, url);
@@ -1333,6 +1460,7 @@ bot.callbackQuery(/^listingpage:/, async ctx => {
   if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
     return ctx.answerCallbackQuery({ text: "This listing selection expired." });
   const page = Math.min(Number(match[2]), Math.max(0, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE) - 1));
+  batch.currentPage = page;
   await ctx.answerCallbackQuery();
   await safeEdit(ctx, ctx.callbackQuery.message.message_id, listingMessage(batch.url, batch, page), {
     reply_markup: listingKeyboard(batchId, batch, page)
