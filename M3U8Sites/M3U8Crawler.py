@@ -681,6 +681,29 @@ class M3U8Crawler:
         variantBase = playListUrl.rsplit('/', 1)[0] + '/'
         return m3u8obj, variantBase
 
+    def get_available_qualities(self):
+        """Return quality choices advertised by the resolved HLS master playlist."""
+        try:
+            playlist = self._load_m3u8(self._m3u8url)
+            options, seen = [], set()
+            for variant in getattr(playlist, 'playlists', []) or []:
+                info = getattr(variant, 'stream_info', None)
+                resolution = getattr(info, 'resolution', None) if info else None
+                if isinstance(resolution, (tuple, list)) and len(resolution) == 2:
+                    try:
+                        width, height = int(resolution[0]), int(resolution[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if height and height not in seen:
+                        seen.add(height)
+                        options.append({'value': str(height), 'label': str(height) + 'p',
+                                        'height': height, 'width': width})
+            options.sort(key=lambda item: item['height'], reverse=True)
+            return [{'value': 'highest', 'label': 'Best available', 'height': 0, 'width': 0}] + options
+        except Exception as exc:
+            print(f'[FetchJAV] Could not enumerate HLS qualities: {exc}', flush=True)
+            return [{'value': 'highest', 'label': 'Best available', 'height': 0, 'width': 0}]
+
     def _create_m3u8(self):
         m3u8urlList = self._m3u8url.split('/')
         m3u8urlList.pop(-1)
