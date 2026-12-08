@@ -74,6 +74,9 @@ export class GitHubStore {
     return {
       download_workers: clampWorker(settings?.download_workers, 2),
       upload_workers: clampWorker(settings?.upload_workers, 2),
+      segment_workers: clampSegmentWorkers(settings?.segment_workers, 4),
+      default_quality: ["highest", "1080", "720", "480", "360"].includes(String(settings?.default_quality || "highest"))
+        ? String(settings?.default_quality || "highest") : "highest",
       dump_channel: settings?.dump_channel ?? null,
       upload_destination: settings?.upload_destination ?? "telegram",
       filenext_chat: settings?.filenext_chat ?? null
@@ -84,6 +87,9 @@ export class GitHubStore {
       schema_version: 1,
       download_workers: clampWorker(settings.download_workers, 2),
       upload_workers: clampWorker(settings.upload_workers, 2),
+      segment_workers: clampSegmentWorkers(settings.segment_workers, 4),
+      default_quality: ["highest", "1080", "720", "480", "360"].includes(String(settings.default_quality || "highest"))
+        ? String(settings.default_quality || "highest") : "highest",
       dump_channel: settings.dump_channel ?? null,
       upload_destination: ["telegram", "filenext", "both"].includes(settings.upload_destination) ? settings.upload_destination : "telegram",
       filenext_chat: settings.filenext_chat ?? null,
@@ -136,4 +142,8 @@ export function identifyVideo(url) {
 function clampWorker(value, fallback) {
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) ? Math.max(1, Math.min(3, n)) : fallback;
+}
+function clampSegmentWorkers(value, fallback) {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) ? Math.max(1, Math.min(16, n)) : fallback;
 }
