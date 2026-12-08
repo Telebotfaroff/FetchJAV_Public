@@ -1128,6 +1128,45 @@ class M3U8Crawler:
         except Exception:
             pass
 
+    def download_segments_only(self):
+        """Download all HLS segments without occupying this process with MP4 assembly."""
+        if self._cancel_job:
+            return False
+        self._cancel_job = False
+        self._create_dest_folder()
+        self.download_image()
+        if self.is_target_video_exist():
+            return True
+        self._create_temp_folder()
+        self._create_m3u8()
+        if not self._cancel_job:
+            self._prepareCrawl()
+        if self._cancel_job:
+            return False
+        if self._pending_set:
+            raise DownloadIncompleteError(len(self._pending_set))
+        return True
+
+    def assemble_existing_segments(self):
+        """Re-resolve the playlist and assemble already-downloaded segment files."""
+        if self._cancel_job:
+            return False
+        self._cancel_job = False
+        self._create_dest_folder()
+        self._create_m3u8()
+        self._create_temp_folder()
+        missing = [
+            self._seg_savename(i) for i in range(len(self._tsList))
+            if not os.path.isfile(self._seg_savename(i))
+            or os.path.getsize(self._seg_savename(i)) == 0
+        ]
+        if missing:
+            raise DownloadIncompleteError(len(missing))
+        merged = self._mergeMp4Chunks()
+        if not merged and not self._cancel_job:
+            raise Exception("merge/publish failed")
+        return not self._cancel_job
+
     def start_download(self):
         if self._cancel_job:
             return False
