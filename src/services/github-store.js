@@ -73,6 +73,7 @@ export class GitHubStore {
     const settings = await this.readJson("fetchjav/settings.json", {});
     return {
       download_workers: clampWorker(settings?.download_workers, 2),
+      assembly_workers: clampAssemblyWorkers(settings?.assembly_workers, 1),
       upload_workers: clampWorker(settings?.upload_workers, 2),
       segment_workers: clampSegmentWorkers(settings?.segment_workers, 4),
       filenext_chunk_workers: clampFileNextWorkers(settings?.filenext_chunk_workers, 6),
@@ -88,8 +89,9 @@ export class GitHubStore {
     const merged = { ...(existing || {}), ...settings };
     const normalized = {
       schema_version: 1,
-      download_workers: clampWorker(settings.download_workers, 2),
-      upload_workers: clampWorker(settings.upload_workers, 2),
+      download_workers: clampWorker(merged.download_workers, 2),
+      assembly_workers: clampAssemblyWorkers(merged.assembly_workers, 1),
+      upload_workers: clampWorker(merged.upload_workers, 2),
       segment_workers: clampSegmentWorkers(merged.segment_workers, 4),
       filenext_chunk_workers: clampFileNextWorkers(merged.filenext_chunk_workers, 6),
       default_quality: ["highest", "1080", "720", "480", "360"].includes(String(merged.default_quality || "highest"))
@@ -150,6 +152,10 @@ function clampWorker(value, fallback) {
 function clampSegmentWorkers(value, fallback) {
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) ? Math.max(1, Math.min(16, n)) : fallback;
+}
+function clampAssemblyWorkers(value, fallback = 1) {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) ? Math.max(1, Math.min(3, n)) : fallback;
 }
 function clampFileNextWorkers(value, fallback) {
   const n = Number.parseInt(value, 10);
