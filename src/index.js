@@ -509,11 +509,14 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           for (let i = 0; i < fileNextResults.length; i++) {
             keyboard.url(fileNextResults.length > 1 ? "▶️ Part " + (i + 1) + "/" + fileNextResults.length : "▶️ Watch on FileNext", fileNextResults[i].share_url).row();
           }
+          const linkCaption = fileNextResults.map((item, index) =>
+            "🔗 " + escapeHtml(item.share_url)
+          ).join("\n");
           const cardCaption = "🎬 <b>" + escapeHtml(file.title) + "</b>\n\n" +
-            "☁️ <b>FileNext upload complete</b>\n" +
+            "☁️ <b>FileNext · Uploaded</b>\n" +
             "📦 " + formatBytes(file.size) + "\n" +
-            "🎞 " + file.width + "×" + file.height + "\n" +
-            "🔗 Tap the button below to watch or open the FileNext link.";
+            "🎞 " + file.width + "×" + file.height + "\n\n" +
+            linkCaption;
           if (file.thumbnail) {
             await ctx.api.sendPhoto(linkDestination, new InputFile(file.thumbnail), {
               caption: cardCaption, parse_mode: "HTML", reply_markup: keyboard
