@@ -3,7 +3,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { request } from "undici";
+import { Readable } from "node:stream";
 import { FileNextClient } from "../src/services/filenext.js";
 
 const sourceUrl = process.env.TEST_DOWNLOAD_URL;
@@ -19,19 +19,14 @@ let result;
 let failure;
 try {
   console.log("Downloading test file...");
-  const response = await request(sourceUrl, {
-    method: "GET",
-    maxRedirections: 5,
-    headersTimeout: 120000,
-    bodyTimeout: 0
-  });
-  if (response.statusCode < 200 || response.statusCode >= 300) {
-    const detail = (await response.body.text()).slice(0, 500);
-    throw new Error(`Source download returned HTTP ${response.statusCode}: ${detail}`);
+  const response = await fetch(sourceUrl, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(30 * 60 * 1000) });
+  if (!response.ok || !response.body) {
+    const detail = (await response.text()).slice(0, 500);
+    throw new Error(`Source download returned HTTP ${response.status}: ${detail}`);
   }
-  const contentLength = Number(response.headers["content-length"] || 0);
+  const contentLength = Number(response.headers.get("content-length") || 0);
   if (contentLength > 0) console.log(`Source size: ${(contentLength / 1024 / 1024).toFixed(2)} MiB`);
-  await pipeline(response.body, createWriteStream(filePath));
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(filePath));
   const info = await stat(filePath);
   if (!info.size) throw new Error("Downloaded source file is empty.");
   console.log(`Downloaded ${(info.size / 1024 / 1024).toFixed(2)} MiB. Starting FileNext upload...`);
