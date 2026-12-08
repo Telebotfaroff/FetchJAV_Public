@@ -139,6 +139,44 @@ function listingKeyboard(batchId, batch, page) {
   keyboard.text("✍️ Custom number", "listcustom:" + batchId);
   return keyboard;
 }
+function qualityKeyboard(sessionId, options = []) {
+  const keyboard = new InlineKeyboard();
+  const choices = Array.isArray(options) && options.length ? options : [{ value: "highest", label: "Best available" }];
+  choices.forEach((option, index) => {
+    const value = String(option.value || "highest");
+    const label = String(option.label || (value === "highest" ? "Best available" : value + "p"));
+    keyboard.text("🎞 " + label, "quality:" + sessionId + ":" + value);
+    if (index % 2 === 1) keyboard.row();
+  });
+  if (choices.length % 2) keyboard.row();
+  return keyboard;
+}
+async function prepareQualitySelection(ctx, taskId) {
+  const session = sessions.get(taskId);
+  if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id)
+    return ctx.reply("This download card expired. Send the video URL again.");
+  if (session.result?.quality_options?.length) {
+    return ctx.reply("🎞 <b>SELECT VIDEO QUALITY</b>\n\n📄 " + escapeHtml(session.result.title || "Video") +
+      "\nChoose the resolution to start downloading.",
+      { parse_mode: "HTML", reply_markup: qualityKeyboard(taskId, session.result.quality_options) });
+  }
+  const status = await ctx.reply("🎞 <b>FETCHJAV · CHECKING AVAILABLE QUALITIES</b>\n\nInspecting the video stream…", { parse_mode: "HTML" });
+  try {
+    const result = await runFetchJav("inspect", session.url, storage).promise;
+    session.result = { ...session.result, ...result };
+    const options = result.quality_options?.length ? result.quality_options : [{ value: "highest", label: "Best available" }];
+    await safeEdit(ctx, status.message_id,
+      "🎞 <b>SELECT VIDEO QUALITY</b>\n\n📄 " + escapeHtml(result.title || session.result.title || "Video") +
+      "\n📦 Estimated size: <b>" + (result.estimated_size > 0 ? formatBytes(result.estimated_size) : "Unknown") + "</b>" +
+      "\nChoose the resolution to start downloading.",
+      { reply_markup: qualityKeyboard(taskId, options) });
+  } catch (error) {
+    await safeEdit(ctx, status.message_id,
+      "⚠️ <b>QUALITY DETECTION FAILED</b>\n\n" + escapeHtml(String(error.message || error).slice(0, 500)) +
+      "\n\nYou can still choose Best available.",
+      { reply_markup: qualityKeyboard(taskId, [{ value: "highest", label: "Best available" }]) });
+  }
+}
 function listingMessage(url, batch, page) {
   const pages = Math.max(1, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE));
   const start = page * LISTING_PAGE_SIZE;
@@ -227,14 +265,18 @@ async function inspectUrl(ctx, url) {
       (result.estimated_size > 0 && result.estimated_size > 1_950_000_000
         ? "✂️ Telegram splitting will likely be required\n" : "") +
       "🟢 Link resolved successfully\n\nChoose Download to start.";
-    const keyboard = new InlineKeyboard().text("⬇️ Download", "download:" + id);
+    const qualityOptions = result.quality_options?.length ? result.quality_options : [{ value: "highest", label: "Best available" }];
+    const captionWithQuality = caption + "\n🎞 <b>Available qualities:</b> " +
+      qualityOptions.map(option => escapeHtml(option.label || option.value)).join(" · ") +
+      "\n\nChoose your quality to start downloading.";
+    const keyboard = qualityKeyboard(id, qualityOptions);
     if (result.thumbnail) {
       await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
       await ctx.replyWithPhoto(new InputFile(result.thumbnail), {
-        caption, parse_mode: "HTML", reply_markup: keyboard
+        caption: captionWithQuality, parse_mode: "HTML", reply_markup: keyboard
       });
     } else {
-      await safeEdit(ctx, status.message_id, caption, { reply_markup: keyboard });
+      await safeEdit(ctx, status.message_id, captionWithQuality, { reply_markup: keyboard });
     }
   } catch (error) {
     await safeEdit(ctx, status.message_id,
@@ -242,7 +284,7 @@ async function inspectUrl(ctx, url) {
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }
 }
-async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null } = {}) {
+async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null, quality = "highest" } = {}) {
   // Acknowledge Telegram's callback immediately. GitHub duplicate checks can
   // take several seconds; delaying this acknowledgement makes the button look dead.
   if (acknowledge) await ctx.answerCallbackQuery({ text: "Checking upload history…" });
@@ -346,7 +388,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         "🌐 <b>Source</b>  <code>" + source + "</code>\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
         "<i>Downloading video segments…</i>");
-    });
+    }, { quality });
     state.handle = handle;
     if (state.cancelled) handle.cancel();
     const file = await handle.promise;
@@ -893,12 +935,24 @@ bot.callbackQuery(/^listcustom:/, async ctx => {
 });
 bot.callbackQuery(/^download:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  try {
-    await downloadAndDeliver(ctx, ctx.callbackQuery.data.slice("download:".length));
-  } catch (error) {
-    console.error("[Telegram] Download button failed:", error);
-    await ctx.reply("❌ Could not queue this download.\n\n" + String(error.message || error).slice(0, 500)).catch(() => {});
+  const taskId = ctx.callbackQuery.data.slice("download:".length);
+  await ctx.answerCallbackQuery({ text: "Checking available qualities…" });
+  try { await prepareQualitySelection(ctx, taskId); }
+  catch (error) {
+    console.error("[Telegram] Quality selection failed:", error);
+    await ctx.reply("❌ Could not load video qualities.\n\n" + String(error.message || error).slice(0, 500)).catch(() => {});
   }
+});
+bot.callbackQuery(/^quality:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const [, taskId, quality] = ctx.callbackQuery.data.split(":");
+  const session = sessions.get(taskId);
+  if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This quality selection expired." });
+  const options = session.result?.quality_options || [{ value: "highest", label: "Best available" }];
+  if (!options.some(option => String(option.value) === quality))
+    return ctx.answerCallbackQuery({ text: "That quality is not available for this video." });
+  await downloadAndDeliver(ctx, taskId, { quality });
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
