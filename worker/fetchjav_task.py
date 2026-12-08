@@ -78,7 +78,11 @@ def main():
 
     if mode == "list":
         from M3U8Sites.SiteMissAV import MissAVBrowser
-        result = MissAVBrowser.fetch_all_pages(url)
+        def listing_progress(stage, page, max_pages, found):
+            emit("listing_progress", stage=stage, page=page,
+                 max_pages=max_pages, found=found)
+        result = MissAVBrowser.fetch_all_pages(
+            url, progress_callback=listing_progress, request_timeout=12)
         emit("result", source=url, count=len(result["videos"]),
              pages_scanned=result["pages_scanned"],
              max_pages_reached=result["max_pages_reached"],
