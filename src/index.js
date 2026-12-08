@@ -221,8 +221,9 @@ async function refreshBulkDashboard(state, force = false) {
   const completed = count("complete");
   const failed = count("failed");
   const skipped = count("skipped");
+  const stagePriority = { upload: 0, assembly: 1, download: 2, queued: 3 };
   const active = jobs.filter(job => ["queued", "download", "assembly", "upload"].includes(job.stage))
-    .sort((a, b) => ({ upload: 0, assembly: 1, download: 2, queued: 3 }[a.stage] - ({ upload: 0, assembly: 1, download: 2, queued: 3 }[b.stage]));
+    .sort((a, b) => stagePriority[a.stage] - stagePriority[b.stage]);
   const lines = active.slice(0, 7).map(job => {
     const label = ({ queued: "⏳ Queued", download: "⬇️ Downloading", assembly: "🧩 Assembling", upload: "⬆️ Uploading" })[job.stage] || job.stage;
     const match = String(job.status || "").match(/(?:Progress|Assembly).*?(\d{1,3})%|\b(\d{1,3})%/i);
