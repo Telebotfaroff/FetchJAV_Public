@@ -33,7 +33,8 @@ export function runFetchJav(mode, url, outputDir, onEvent = () => {}, options = 
         if (!line.trim()) continue;
         try {
           const event = JSON.parse(line);
-          if (event.event === "progress" || event.event === "phase" || event.event === "size") onEvent(event);
+          if (event.event === "progress" || event.event === "phase" ||
+              event.event === "size" || event.event === "listing_progress") onEvent(event);
           else if (event.event === "result") {
             settled = true;
             resolveTask(event);
