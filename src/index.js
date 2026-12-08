@@ -156,7 +156,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
   );
   const updateStatus = async message => {
     if (autoState) { autoJob.status = message; await refreshAutoDashboard(autoState); }
-    else await updateStatus( message);
+    else await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id, message);
   };
   const state = { chatId: ctx.chat.id, cancelled: false, handle: null };
   activeDownloads.set(taskId, state);
@@ -253,7 +253,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
             lastAt = now;
           }
         });
-        if (autoState) autoState.completed++;\n        const historyRecord = {
+        if (autoState) autoState.completed++;\n        if (autoState) autoState.completed++;\n        const historyRecord = {
           schema_version: 1,
           source: identity.source,
           code: identity.code || identity.canonical_url,
@@ -341,7 +341,7 @@ function autoDashboardText(state) {
     "🌐 Source: <code>missav.ws</code>", "📄 Pages scanned: <b>" + (state.scanned || 0) + "</b> · ♻️ Duplicates: <b>" + (state.duplicates || 0) + "</b>",
     "⬇️ Downloads: <b>" + downloadQueue.pending + "/" + downloadQueue.concurrency + "</b> · ⬆️ Uploads: <b>" + uploadQueue.pending + "/" + uploadQueue.concurrency + "</b>",
     "🟡 Queued: <b>" + queued + "</b> · 🎉 Completed: <b>" + (state.completed || 0) + "</b>"];
-  for (const job of jobs.slice(0, 5)) { lines.push("━━━━━━━━━━━━━━━━━━━━"); lines.push("📄 <b>" + escapeHtml(job.title).slice(0, 150) + "</b>"); lines.push(job.status); }
+  for (const job of jobs.slice(0, 4)) { lines.push("━━━━━━━━━━━━━━━━━━━━"); lines.push("📄 <b>" + escapeHtml(job.title).slice(0, 150) + "</b>"); lines.push(job.status.slice(0, 650)); }
   if (!jobs.length) lines.push("⏳ Waiting for the next available task…");
   lines.push("━━━━━━━━━━━━━━━━━━━━", "<i>/auto status · /stopauto</i>");
   return lines.join("\\n");
