@@ -1,13 +1,14 @@
 import "dotenv/config";
 import { Bot, InlineKeyboard, InputFile } from "grammy";
 import PQueue from "p-queue";
-import { mkdir, unlink } from "node:fs/promises";
+import { mkdir, unlink, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { runFetchJav } from "./services/fetchjav.js";
 import { WzgramUploader } from "./services/wzgram.js";
 import { GitHubStore, identifyVideo } from "./services/github-store.js";
 import { applyPrivateConfig } from "./services/config.js";
+import { splitForTelegram } from "./services/splitter.js";
 
 const store = new GitHubStore();
 const privateConfig = await store.loadConfig();
@@ -23,12 +24,14 @@ const storage = resolve(process.env.DOWNLOAD_DIR || "./downloads");
 const savedWorkerSettings = await store.loadWorkerSettings();
 const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 3, 2);
 const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 3, 2);
+let dumpChannel = savedWorkerSettings.dump_channel ?? process.env.UPLOAD_CHAT_ID ?? "";
 const downloadQueue = new PQueue({ concurrency: downloadConcurrency });
 const uploadQueue = new PQueue({ concurrency: uploadConcurrency });
 const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
 const sessions = new Map();
 const listingBatches = new Map();
 const pendingListingCounts = new Map();
+const pendingDumpChannels = new Set();
 const activeDownloads = new Map();
 const activeCodes = new Set();
 const autoRuns = new Map();
@@ -328,7 +331,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     console.log("[FetchJAV] Upload queued. Active: " + uploadQueue.pending + ", waiting: " + uploadQueue.size);
     await uploadQueue.add(async () => {
       console.log("[FetchJAV] Upload worker picked up: " + file.path);
-      const destination = process.env.UPLOAD_CHAT_ID || String(ctx.chat.id);
+      const destination = dumpChannel && dumpChannel !== "off" ? dumpChannel : String(ctx.chat.id);
       const uploadStarted = Date.now();
       let lastUpdate = uploadStarted, lastBytes = 0, lastAt = uploadStarted;
       const fileName = escapeHtml(String(file.path).split(/[\\/]/).pop() || "video.mp4");
@@ -337,44 +340,41 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         "━━━━━━━━━━━━━━━━━━━━\n" +
         "📁 <b>File</b>\n<code>" + fileName + "</code>\n\n" +
         "⏳ Preparing MTProto transfer…");
+      let split = null;
       try {
-        const sent = await uploader.upload({
-          chatId: destination,
-          path: file.path,
-          caption: file.title,
-          duration: file.duration,
-          width: file.width,
-          height: file.height,
-          thumbnail: file.thumbnail,
-          onProgress: async (current, total) => {
-            const now = Date.now();
-            // Strict four-second edit interval; reserve the slot before the
-            // awaited Telegram API call to prevent overlapping progress edits.
-            if (now - lastUpdate < 4000) return;
-            lastUpdate = now;
-            const elapsed = Math.max(0.25, (now - lastAt) / 1000);
-            const speed = Math.max(0, (current - lastBytes) / elapsed);
-            const actualTotal = total || file.size;
-            const percent = actualTotal > 0
-              ? Math.max(0, Math.min(100, Math.floor(current / actualTotal * 100)))
-              : 0;
-            const eta = speed > 0 ? formatDuration((actualTotal - current) / speed) : "Calculating…";
-            await updateStatus(
-              "📤 <b>FETCHJAV</b>  <code>UPLOADING TO TELEGRAM</code>\n" +
-              "━━━━━━━━━━━━━━━━━━━━\n" +
-              "📁 <b>File</b>\n<code>" + fileName + "</code>\n\n" +
-              "📊 <b>Progress</b>  <code>" + percent + "%</code>\n" +
-              "<code>" + progressBar(current, actualTotal) + "</code>\n\n" +
-              "📦 <b>Transferred</b>  <code>" + formatBytes(current) +
-              " / " + formatBytes(actualTotal) + "</code>\n" +
-              "⚡ <b>Speed</b>  <code>" + formatBytes(speed) + "/s</code>\n" +
-              "⏱ <b>ETA</b>  <code>" + eta + "</code>\n" +
-              "━━━━━━━━━━━━━━━━━━━━\n" +
-              "<i>Uploading securely via MTProto…</i>");
-            lastBytes = current;
-            lastAt = now;
-          }
-        });
+        split = await splitForTelegram(file.path, storage);
+        const parts = split.parts;
+        const sentMessages = [];
+        if (parts.length > 1) await updateStatus("✂️ <b>VIDEO SPLIT COMPLETE</b>\\n\\n📦 " + parts.length + " Telegram-safe parts created. Uploading sequentially…");
+        for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+          const part = parts[partIndex];
+          const partLabel = parts.length > 1 ? " · Part " + (partIndex + 1) + "/" + parts.length : "";
+          const partFileName = escapeHtml(String(part.path).split(/[\\\\/]/).pop() || "video.mp4");
+          await updateStatus("📤 <b>FETCHJAV</b>  <code>TELEGRAM UPLOAD" + partLabel + "</code>\\n━━━━━━━━━━━━━━━━━━━━\\n📁 <code>" + partFileName + "</code>\\n📦 Size: <b>" + formatBytes(part.size) + "</b>\\n\\n⏳ Preparing MTProto transfer…");
+          lastUpdate = Date.now(); lastBytes = 0; lastAt = lastUpdate;
+          const sent = await uploader.upload({
+            chatId: destination,
+            path: part.path,
+            caption: parts.length > 1 ? file.title + " · Part " + (partIndex + 1) + "/" + parts.length : file.title,
+            duration: part.duration || file.duration,
+            width: part.width || file.width,
+            height: part.height || file.height,
+            thumbnail: file.thumbnail,
+            onProgress: async (current, total) => {
+              const now = Date.now();
+              if (now - lastUpdate < 4000) return;
+              lastUpdate = now;
+              const elapsed = Math.max(0.25, (now - lastAt) / 1000);
+              const speed = Math.max(0, (current - lastBytes) / elapsed);
+              const actualTotal = total || part.size;
+              const percent = actualTotal > 0 ? Math.max(0, Math.min(100, Math.floor(current / actualTotal * 100))) : 0;
+              const eta = speed > 0 ? formatDuration((actualTotal - current) / speed) : "Calculating…";
+              await updateStatus("📤 <b>FETCHJAV</b>  <code>UPLOADING" + partLabel + "</code>\\n━━━━━━━━━━━━━━━━━━━━\\n📁 <code>" + partFileName + "</code>\\n📊 <b>Progress</b>  <code>" + percent + "%</code>\\n<code>" + progressBar(current, actualTotal) + "</code>\\n\\n📦 <b>Transferred</b>  <code>" + formatBytes(current) + " / " + formatBytes(actualTotal) + "</code>\\n⚡ <b>Speed</b>  <code>" + formatBytes(speed) + "/s</code>\\n⏱ <b>ETA</b>  <code>" + eta + "</code>\\n━━━━━━━━━━━━━━━━━━━━\\n<i>Uploading via WZGram MTProto…</i>");
+              lastBytes = current; lastAt = now;
+            }
+          });
+          sentMessages.push(sent.message_id ?? sent.id ?? null);
+        }
         if (autoState) autoState.completed++;
         const historyRecord = {
           schema_version: 1,
@@ -387,27 +387,20 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           width: file.width,
           height: file.height,
           size_bytes: file.size,
+          part_count: parts.length,
           telegram_chat_id: String(destination),
-          telegram_message_id: sent.message_id ?? sent.id ?? null,
+          telegram_message_id: sentMessages[0] ?? null,
+          telegram_message_ids: sentMessages,
           uploaded_at: new Date().toISOString()
         };
         await store.saveUpload(historyRecord);
+        if (split.cleanupDir) await rm(split.cleanupDir, { recursive: true, force: true }).catch(() => {});
         await unlink(file.path).catch(() => {});
         if (file.thumbnail) await unlink(file.thumbnail).catch(() => {});
-        await updateStatus(
-          "🎉 <b>FETCHJAV · DELIVERY COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
-          "\n📦 " + formatBytes(file.size) +
-          "\n🎞 " + file.width + "×" + file.height +
-          "\n⏱ Download: " + formatDuration(file.downloadSeconds) +
-          "\n⬆️ Upload: " + formatDuration((Date.now() - uploadStarted) / 1000) +
-          "\n🆔 Telegram message: <code>" + escapeHtml(sent.message_id ?? "sent") + "</code>" +
-          "\n\n🧹 Temporary video removed.");
+        await updateStatus("🎉 <b>FETCHJAV · DELIVERY COMPLETE</b>\\n\\n📄 " + escapeHtml(file.title) + "\\n📦 " + formatBytes(file.size) + (parts.length > 1 ? " · " + parts.length + " parts" : "") + "\\n🎞 " + file.width + "×" + file.height + "\\n⏱ Download: " + formatDuration(file.downloadSeconds) + "\\n⬆️ Upload: " + formatDuration((Date.now() - uploadStarted) / 1000) + "\\n🆔 Telegram messages: <code>" + escapeHtml(sentMessages.map(x => x ?? "sent").join(", ")) + "</code>\\n\\n🧹 Temporary files removed.");
       } catch (error) {
         console.error("[FetchJAV] Telegram upload failed:", error);
-        await updateStatus(
-          "❌ <b>TELEGRAM UPLOAD FAILED</b>\n\n📄 " + escapeHtml(file.title) +
-          "\n💾 File retained: <code>" + escapeHtml(file.path) + "</code>" +
-          "\n\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
+        await updateStatus("❌ <b>TELEGRAM UPLOAD FAILED</b>\\n\\n📄 " + escapeHtml(file.title) + "\\n💾 Original retained: <code>" + escapeHtml(file.path) + "</code>\\n\\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
       }
     });
   }).catch(async error => {
@@ -438,7 +431,8 @@ bot.command("help", async ctx => {
 function workerSettingsText() {
   return "⚙️ <b>FETCHJAV · WORKER SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "⬇️ Download workers: <b>" + downloadQueue.concurrency + "/3</b>\n" +
-    "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n\n" +
+    "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n" +
+    "📡 Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Off · current chat") + "</code>\n\n" +
     "Default: 2 download + 2 upload\n" +
     "Maximum: 3 download + 3 upload\n\n" +
     "Choose each worker limit independently.";
@@ -448,8 +442,15 @@ function workerSettingsKeyboard() {
     .text("⬇️ Download −", "workers:download:" + Math.max(1, downloadQueue.concurrency - 1))
     .text("＋", "workers:download:" + Math.min(3, downloadQueue.concurrency + 1)).row()
     .text("⬆️ Upload −", "workers:upload:" + Math.max(1, uploadQueue.concurrency - 1))
-    .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1));
+    .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1)).row()
+    .text("📡 Set dump channel", "dumpchannel:set");
 }
+bot.callbackQuery("dumpchannel:set", async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  pendingDumpChannels.add(String(ctx.from.id));
+  await ctx.answerCallbackQuery();
+  await ctx.reply("📡 Send the dump channel ID (for example, <code>-1001234567890</code>) or send <code>off</code> to use the requesting chat.\n\nThe bot must be an administrator with permission to post.", { parse_mode: "HTML" });
+});
 bot.command("settings", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(workerSettingsText(), {
@@ -613,6 +614,7 @@ bot.callbackQuery(/^workers:(download|upload):([1-3])$/, async ctx => {
     await store.saveWorkerSettings({
       download_workers: downloadQueue.concurrency,
       upload_workers: uploadQueue.concurrency,
+      dump_channel: dumpChannel,
       updated_at: new Date().toISOString()
     });
     await safeEdit(ctx, ctx.callbackQuery.message.message_id, workerSettingsText(), {
@@ -675,6 +677,27 @@ bot.callbackQuery(/^download:/, async ctx => {
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
+  if (pendingDumpChannels.has(String(ctx.from.id))) {
+    pendingDumpChannels.delete(String(ctx.from.id));
+    const rawChannel = ctx.message.text.trim();
+    if (/^off$/i.test(rawChannel)) dumpChannel = "off";
+    else {
+      if (!/^-100\\d{5,}$/.test(rawChannel)) return ctx.reply("Send a valid numeric channel ID beginning with -100, or send off.");
+      try {
+        const chat = await bot.api.getChat(rawChannel);
+        if (chat.type !== "channel" && chat.type !== "supergroup") return ctx.reply("That ID is not a channel or supergroup.");
+        const me = await bot.api.getMe();
+        const member = await bot.api.getChatMember(chat.id, me.id);
+        if (!["administrator", "creator"].includes(member.status) || (chat.type === "channel" && member.status === "administrator" && member.can_post_messages === false))
+          return ctx.reply("The bot must be an administrator with permission to post in that channel.");
+        dumpChannel = String(chat.id);
+      } catch (error) { return ctx.reply("Could not verify that channel. Add the bot as an administrator first.\\n" + String(error.message).slice(0, 300)); }
+    }
+    try {
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, updated_at: new Date().toISOString() });
+      return ctx.reply(workerSettingsText(), { parse_mode: "HTML", reply_markup: workerSettingsKeyboard() });
+    } catch (error) { return ctx.reply("Could not save dump channel: " + String(error.message).slice(0, 300)); }
+  }
   const pendingBatchId = pendingListingCounts.get(String(ctx.from.id));
   if (pendingBatchId) {
     pendingListingCounts.delete(String(ctx.from.id));
@@ -711,7 +734,7 @@ await bot.api.setMyCommands([
   { command: "start", description: "Open FetchJAV" },
   { command: "help", description: "Show help" },
   { command: "status", description: "Queue status" },
-  { command: "settings", description: "Configure download/upload workers" },
+  { command: "settings", description: "Configure workers and dump channel" },
   { command: "auto", description: "Start MissAV autopilot" },
   { command: "stopauto", description: "Stop MissAV autopilot" },
   { command: "cancel", description: "Cancel active download" }
