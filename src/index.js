@@ -133,7 +133,7 @@ function listingKeyboard(batchId, batch, page) {
     const entry = visible[i];
     const selected = batch.selectedIds?.has(entry.id);
     const label = (selected ? "☑ " : "＋ ") + String(entry.code || "Video").slice(0, 18);
-    keyboard.text(label, "listtoggle:" + batchId + ":" + entry.id).row();
+    keyboard.text(label, "lt:" + batchId + ":" + (start + i)).row();
   }
   const pages = Math.max(1, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE));
   if (pages > 1) {
@@ -1399,19 +1399,21 @@ bot.command("cancel", async ctx => {
   task.handle?.cancel();
   await ctx.reply("🛑 Cancellation requested. Any completed segments are kept for retry.");
 });
-bot.callbackQuery(/^listtoggle:/, async ctx => {
+bot.callbackQuery(/^lt:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  const match = ctx.callbackQuery.data.match(/^listtoggle:([^:]+):([^:]+)$/);
+  const match = ctx.callbackQuery.data.match(/^lt:([^:]+):(\d{1,4})$/);
   const batch = listingBatches.get(match?.[1]);
   if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
     return ctx.answerCallbackQuery({ text: "This selection expired." });
-  const id = match[2];
-  if (!batch.entries.some(entry => entry.id === id)) return ctx.answerCallbackQuery({ text: "Video not found." });
+  const index = Number(match[2]);
+  const entry = batch.entries[index];
+  if (!entry) return ctx.answerCallbackQuery({ text: "Video not found." });
+  const id = entry.id;
   if (!batch.selectedIds) batch.selectedIds = new Set();
   if (batch.selectedIds.has(id)) batch.selectedIds.delete(id);
   else batch.selectedIds.add(id);
-  const page = Math.min(Math.floor(batch.entries.findIndex(entry => entry.id === id) / LISTING_PAGE_SIZE),
-    Math.max(0, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE) - 1));
+  const page = Math.floor(index / LISTING_PAGE_SIZE);
+  batch.currentPage = page;
   await ctx.answerCallbackQuery({ text: batch.selectedIds.has(id) ? "Added to selection" : "Removed from selection" });
   await safeEdit(ctx, ctx.callbackQuery.message.message_id, listingMessage(batch.url, batch, page), {
     reply_markup: listingKeyboard(match[1], batch, page)
