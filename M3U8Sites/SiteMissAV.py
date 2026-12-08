@@ -278,6 +278,36 @@ class MissAVBrowser:
             return []
 
     @classmethod
+    def fetch_all_pages(cls, url, max_pages=300, delay=0.35):
+        """Fetch sequential listing pages until the first empty page."""
+        import time
+        from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+        parts = urlsplit(url)
+        base_query = dict(parse_qsl(parts.query, keep_blank_values=True))
+        seen_urls, seen_videos, all_videos = set(), set(), []
+        pages_scanned = 0
+        for page in range(1, max_pages + 1):
+            query = dict(base_query)
+            query.pop('page', None)
+            if page > 1:
+                query['page'] = str(page)
+            page_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), parts.fragment))
+            if page_url in seen_urls:
+                break
+            seen_urls.add(page_url)
+            videos = cls.fetch_page(page_url)
+            pages_scanned += 1
+            if not videos:
+                break
+            for video in videos:
+                video_url = video.get('url')
+                if video_url and video_url not in seen_videos:
+                    seen_videos.add(video_url)
+                    all_videos.append(video)
+            time.sleep(delay)
+        return {'videos': all_videos, 'pages_scanned': pages_scanned, 'max_pages_reached': pages_scanned >= max_pages}
+
+    @classmethod
     def search(cls, query, lang=''):
         """Search for videos matching query."""
         from urllib.parse import quote
