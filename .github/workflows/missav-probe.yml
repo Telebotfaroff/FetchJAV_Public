@@ -1,0 +1,26 @@
+name: MissAV live listing probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [telegram-bot]
+    paths:
+      - "M3U8Sites/SiteMissAV.py"
+      - "worker/missav_probe.py"
+      - ".github/workflows/missav-probe.yml"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install scraper dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-docker.txt
+      - name: Probe MissAV directory and listing pages
+        run: python -u worker/missav_probe.py
