@@ -135,9 +135,10 @@ export class FileNextClient {
     };
 
     try {
-      const started = await this.apiJson("/uploads", {
-        toString() { return key; }
-      }, { body: { name: fileName, size, mime: mimeType }, timeout: 60000 });
+      const started = await this.apiJson("/uploads", key, {
+        body: { name: fileName, size, mime: mimeType },
+        timeout: 60000
+      });
       uploadId = started.upload_id;
       const partSize = Number(started.part_size);
       const partCount = Number(started.part_count);
