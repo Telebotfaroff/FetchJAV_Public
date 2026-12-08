@@ -42,9 +42,8 @@ export class FileNextClient {
     if (!info.isFile() || info.size <= 0) throw new Error("FileNext upload file is empty or unavailable.");
     if (info.size > 2 * 1024 ** 3) throw new FileNextError("File exceeds FileNext's 2 GiB standard API upload limit.", { status: 413 });
     if (!this.keys.length) throw new FileNextError("No FileNext API key configured. Add FILENEXT_API_KEY or FILENEXT_API_KEYS to the private database secrets.", { status: 401 });
-    const name = String(fileName || filePath.split(/[\\/]/).pop()).slice(0, 255);
-    if (!name || name.includes("/") || name.includes("\\\\") || [...name].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
-      throw new Error("Invalid FileNext filename.");
+    const name = String(fileName || filePath.split(/[\\/]/).pop()).replace(/[\/\\\x00-\x1f\x7f]/g, "_").slice(0, 255);
+    if (!name) throw new Error("Invalid FileNext filename.");
 
     let lastError;
     for (let offset = 0; offset < this.keys.length; offset++) {
