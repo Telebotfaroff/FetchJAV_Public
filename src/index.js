@@ -37,6 +37,7 @@ const listingBatches = new Map();
 const pendingListingCounts = new Map();
 const pendingDumpChannels = new Set();
 const pendingFileNextChats = new Set();
+const pendingFileNextKeys = new Set();
 const activeDownloads = new Map();
 const activeCodes = new Set();
 const autoRuns = new Map();
@@ -524,7 +525,8 @@ function workerSettingsKeyboard() {
     .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1)).row()
     .text("📡 Set dump channel", "dumpchannel:set").row()
     .text("🎯 Telegram", "destination:telegram").text("🔗 FileNext", "destination:filenext").text("🌐 Both", "destination:both").row()
-    .text("💬 Set FileNext chat", "filenextchat:set");
+    .text("💬 Set FileNext chat", "filenextchat:set").row()
+    .text("🔑 Set FileNext API keys", "filenextkeys:set");
 }
 bot.callbackQuery("dumpchannel:set", async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
@@ -550,6 +552,18 @@ bot.callbackQuery(/^destination:(telegram|filenext|both)$/, async ctx => {
     });
     await safeEdit(ctx, ctx.callbackQuery.message.message_id, workerSettingsText(), { reply_markup: workerSettingsKeyboard() });
   } catch (error) { await ctx.reply("Could not save upload destination: " + String(error.message).slice(0, 300)); }
+});
+bot.callbackQuery("filenextkeys:set", async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  pendingFileNextKeys.add(String(ctx.from.id));
+  await ctx.answerCallbackQuery();
+  await ctx.reply(
+    "🔐 <b>Set FileNext API keys</b>\\n\\n" +
+    "Send one API key, or multiple keys separated by commas or new lines.\\n" +
+    "They will be saved to your private GitHub database and will not be displayed again.\\n\\n" +
+    "Send <code>/cancel</code> to abort. Delete your key message after it is processed.",
+    { parse_mode: "HTML" }
+  );
 });
 bot.callbackQuery("filenextchat:set", async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
@@ -738,6 +752,9 @@ bot.callbackQuery(/^workers:(download|upload):([1-3])$/, async ctx => {
   }
 });
 bot.command("cancel", async ctx => {
+  pendingFileNextKeys.delete(String(ctx.from.id));
+  pendingFileNextChats.delete(String(ctx.from.id));
+  pendingDumpChannels.delete(String(ctx.from.id));
   if (!allowed(ctx)) return;
   const entry = [...activeDownloads.entries()].find(([, task]) => task.chatId === ctx.chat.id);
   if (!entry) return ctx.reply("No active download to cancel.");
@@ -786,6 +803,26 @@ bot.callbackQuery(/^download:/, async ctx => {
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
+  if (pendingFileNextKeys.has(String(ctx.from.id))) {
+    pendingFileNextKeys.delete(String(ctx.from.id));
+    const rawKeys = ctx.message.text.trim();
+    if (rawKeys.startsWith("/")) return;
+    try { await ctx.deleteMessage(); } catch {}
+    const keys = [...new Set(rawKeys.split(/[,;\\r\\n]+/).map(value => value.trim()).filter(Boolean))];
+    if (!keys.length || keys.some(key => key.length > 512 || /\\s/.test(key)))
+      return ctx.reply("❌ Invalid API key format. Open /settings and try again.");
+    try {
+      const count = await store.saveFileNextKeys(keys.join("\\n"));
+      fileNext.setKeys(keys.join("\\n"));
+      process.env.FILENEXT_API_KEYS = keys.join(",");
+      delete process.env.FILENEXT_API_KEY;
+      await ctx.reply("✅ <b>FileNext API keys saved securely.</b>\\n\\n🔑 Active keys: <b>" + count + "</b>\\n🎯 You can now select FileNext or Both in /settings.", { parse_mode: "HTML" });
+    } catch (error) {
+      console.error("[FetchJAV] Could not save FileNext credentials:", error.message);
+      await ctx.reply("❌ Could not save FileNext API keys to the private database. Check the GitHub token's Contents write permission and try again.");
+    }
+    return;
+  }
   if (pendingFileNextChats.has(String(ctx.from.id))) {
     pendingFileNextChats.delete(String(ctx.from.id));
     const rawChat = ctx.message.text.trim();
