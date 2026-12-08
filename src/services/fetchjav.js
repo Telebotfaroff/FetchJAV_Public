@@ -6,7 +6,12 @@ export function runFetchJav(mode, url, outputDir, onEvent = () => {}, options = 
   const quality = String(options.quality || "highest").toLowerCase();
   const child = spawn(python, ["-u", "worker/fetchjav_task.py", mode, url, resolve(outputDir)], {
     cwd: process.cwd(),
-    env: { ...process.env, RESOLUTION: quality, PYTHONUNBUFFERED: "1" },
+    env: {
+      ...process.env,
+      RESOLUTION: quality,
+      MAX_WORKERS_PER_VIDEO: String(options.workers ?? process.env.MAX_WORKERS_PER_VIDEO ?? 4),
+      PYTHONUNBUFFERED: "1"
+    },
     stdio: ["ignore", "pipe", "pipe"]
   });
 
