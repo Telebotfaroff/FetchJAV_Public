@@ -1,9 +1,8 @@
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import FormData from "form-data";
 import { request } from "undici";
 
-const API_BASE = process.env.FILENEXT_API_BASE || "https://openfile.one/api/v1";
 const DAILY_LIMIT_BYTES = 10 * 1024 ** 3;
 
 export class FileNextError extends Error {
@@ -19,7 +18,8 @@ export class FileNextError extends Error {
 
 export class FileNextClient {
   constructor(rawKeys = process.env.FILENEXT_API_KEYS || process.env.FILENEXT_API_KEY || "") {
-    this.keys = [...new Set(String(rawKeys).split(/[\\n,;]+/).map(value => value.trim()).filter(Boolean))];
+    this.apiBase = process.env.FILENEXT_API_BASE || "https://openfile.one/api/v1";
+    this.keys = [...new Set(String(rawKeys).split(/[\n,;]+/).map(value => value.trim()).filter(Boolean))];
     this.nextKey = 0;
     this.dailyUsage = new Map();
     this.minuteUsage = new Map();
@@ -60,7 +60,7 @@ export class FileNextClient {
       state.requests++;
       let response;
       try {
-        response = await request(API_BASE + "/upload", {
+        response = await request(this.apiBase + "/upload", {
           method: "POST",
           headers: { ...form.getHeaders(), Authorization: "Bearer " + key },
           body: form,
