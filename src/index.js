@@ -207,7 +207,7 @@ function listingMessage(url, batch, page) {
     "☑️ Selected  ·  <b>" + selected + "</b>\n" +
     "━━━━━━━━━━━━━━━━━━━━\n" +
     (lines.join("\n\n") || "<i>No videos on this page.</i>") +
-    "\n\n< i >Tap a video row to select it. Then queue your selection, or use a quantity preset.</i>".replace("< i >", "<i>");
+    "\n\n<i>Tap a video row to select it. Then queue your selection, or use a quantity preset.</i>";
 }
 async function refreshBulkDashboard(state, force = false) {
   if (!state?.messageId || state.closed) return;
@@ -406,7 +406,8 @@ async function inspectUrl(ctx, url) {
       (result.estimated_size > 0 ? "📦 " + formatBytes(result.estimated_size) + "\n" : "") +
       "\n<i>Ready to download</i>";
     const keyboard = new InlineKeyboard()
-      .text("⬇️ Start download · " + selectedQuality, "download:" + id);
+      .text("⬇️ Download · " + selectedQuality, "download:" + id)
+      .url("🌐 Open source", url);
     if (result.thumbnail) {
       await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
       await ctx.replyWithPhoto(new InputFile(result.thumbnail), {
