@@ -705,7 +705,8 @@ bot.command("status", async ctx => {
     "/" + downloadQueue.concurrency + "</b> active · " + downloadQueue.size + " queued" +
     "\n⬆️ Uploads: <b>" + uploadQueue.pending +
     "/" + uploadQueue.concurrency + "</b> active · " + uploadQueue.size + " queued" +
-    "\n\nUse /settings to change worker limits.",
+    "\n🎯 Destination: <b>" + ({ telegram: "Telegram", filenext: "FileNext", both: "Both" }[uploadDestination] || "Telegram") + "</b>" +
+    "\n\nUse /settings to configure workers and destinations.",
     { parse_mode: "HTML" }
   );
 });
