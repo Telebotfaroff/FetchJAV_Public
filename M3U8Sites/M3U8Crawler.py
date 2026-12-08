@@ -547,6 +547,10 @@ class M3U8Crawler:
         self._filename_mode = config.get_filename_mode()
         self._progress_callback = None   # (downloaded, total, speed_bps) -> None
         self._phase_callback = None      # (phase, current, total) -> None
+        self._size_callback = None       # (estimated_bytes, confidence, method) -> None
+        self._estimated_size_bytes = 0
+        self._size_confidence = 'unknown'
+        self._size_method = 'unavailable'
         self._speed_lock = threading.Lock()
         self._bytes_downloaded = 0
         self._speed_start = 0.0
@@ -683,10 +687,19 @@ class M3U8Crawler:
         downloadurl = '/'.join(m3u8urlList) + '/'
 
         m3u8obj = self._load_m3u8(self._m3u8url)
+        selected_bitrate = 0
         if len(m3u8obj.playlists) > 0:
             # Pick variant based on resolution preference
             best = select_variant(m3u8obj.playlists, _resolution_pref)
             if best:
+                stream_info = getattr(best, 'stream_info', None)
+                for attr in ('average_bandwidth', 'bandwidth'):
+                    try:
+                        selected_bitrate = int(getattr(stream_info, attr, 0) or 0)
+                    except (TypeError, ValueError):
+                        selected_bitrate = 0
+                    if selected_bitrate > 0:
+                        break
                 m3u8obj, downloadurl = self._getm3u8PlayList(best.uri)
 
         # Extract key info (store bytes + IV, not a cipher - cipher is NOT thread-safe)
@@ -723,6 +736,64 @@ class M3U8Crawler:
             self._tsList.append(tsUrl)
         if not self._tsList:
             raise Exception("m3u8 無有效片段（可能被阻擋或改版）")
+
+        # Estimate final media size before segment downloads. Prefer exact HLS
+        # byte ranges, then a small representative HEAD sample, then variant bitrate.
+        durations = [max(0.0, float(getattr(seg, 'duration', 0) or 0))
+                     for seg in m3u8obj.segments]
+        total_duration = sum(durations)
+        byte_ranges = []
+        for seg in m3u8obj.segments:
+            value = getattr(seg, 'byterange', None)
+            if value:
+                try:
+                    byte_ranges.append(int(str(value).split('@', 1)[0]))
+                except (TypeError, ValueError):
+                    byte_ranges = []
+                    break
+
+        estimate = sum(byte_ranges) if len(byte_ranges) == len(m3u8obj.segments) and byte_ranges else 0
+        confidence = 'high' if estimate else 'unknown'
+        method = 'hls_byterange' if estimate else 'unavailable'
+
+        if not estimate and total_duration > 0:
+            sample_indexes = sorted(set((0, len(self._tsList) // 2, len(self._tsList) - 1)))
+            sample_rates = []
+            for idx in sample_indexes:
+                try:
+                    response = _get_session().head(
+                        self._tsList[idx], headers=self._m3u8_headers(),
+                        timeout=6, allow_redirects=True,
+                        **config.proxy_request_kwargs())
+                    try:
+                        if 200 <= response.status_code < 300:
+                            segment_bytes = int(response.headers.get('Content-Length') or 0)
+                            segment_duration = durations[idx] if idx < len(durations) else 0
+                            if segment_bytes > 0 and segment_duration > 0:
+                                sample_rates.append(segment_bytes * 8 / segment_duration)
+                    finally:
+                        response.close()
+                except Exception:
+                    continue
+            if len(sample_rates) >= 2:
+                estimate = int((sum(sample_rates) / len(sample_rates)) * total_duration / 8)
+                confidence = 'medium'
+                method = 'sampled_segment_headers'
+
+        if not estimate and selected_bitrate > 0 and total_duration > 0:
+            estimate = int(selected_bitrate * total_duration / 8)
+            confidence = 'medium'
+            method = 'variant_bandwidth'
+
+        self._estimated_size_bytes = max(0, int(estimate or 0))
+        self._size_confidence = confidence if self._estimated_size_bytes else 'unknown'
+        self._size_method = method if self._estimated_size_bytes else 'unavailable'
+        callback = getattr(self, '_size_callback', None)
+        if callback:
+            try:
+                callback(self._estimated_size_bytes, self._size_confidence, self._size_method)
+            except Exception:
+                pass
 
     def _make_cipher(self, seq_num=0):
         """Create a fresh AES cipher for one segment (thread-safe)."""
