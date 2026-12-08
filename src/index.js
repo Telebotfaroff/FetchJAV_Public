@@ -263,19 +263,8 @@ async function inspectUrl(ctx, url) {
     }
     const id = randomUUID();
     sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url, result, identity });
-    const estimatedSizeLine = result.estimated_size > 0
-      ? "📦 Estimated size: <b>" + formatBytes(result.estimated_size) + "</b> · " +
-        escapeHtml(result.size_confidence || "estimated") + "\n"
-      : "📦 Estimated size: <b>Unknown</b> · Will measure during download\n";
-    const caption = "🎬 <b>" + escapeHtml(result.title) + "</b>\n\n" +
-      "🌐 Source: <b>" + escapeHtml(result.site) + "</b>\n" +
-      estimatedSizeLine +
-      (result.estimated_size > 0 && result.estimated_size > 1_950_000_000
-        ? "✂️ Telegram splitting will likely be required\n" : "") +
-      "🟢 Link resolved successfully\n\nChoose Download to start.";
     const selectedQuality = defaultQualityLabel(defaultQuality);
-    const captionWithQuality = caption + "\n🎞 <b>Default quality:</b> " + escapeHtml(selectedQuality) +
-      "\n\nTap Download to start immediately.";
+    const captionWithQuality = "🎬 <b>" + escapeHtml(result.title) + "</b>";
     const keyboard = new InlineKeyboard().text("⬇️ Download · " + selectedQuality, "download:" + id);
     if (result.thumbnail) {
       await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
