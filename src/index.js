@@ -211,7 +211,7 @@ function listingMessage(url, batch, page) {
     "☑️ Selected  ·  <b>" + selected + "</b>\n" +
     "━━━━━━━━━━━━━━━━━━━━\n" +
     (lines.join("\n\n") || "<i>No videos on this page.</i>") +
-    "\n\n<i>Tap a video row to select it. Then queue your selection, or use a quantity preset.</i>";
+    "\n\n<i>" + (batch.scanDone ? "Listing scan complete." : "Background scan continues; new videos will appear here automatically.") + " Tap a video row to select it, then queue your selection.</i>";
 }
 async function refreshBulkDashboard(state, force = false) {
   if (!state?.messageId || state.closed) return;
@@ -443,7 +443,7 @@ async function inspectListing(ctx, url) {
   const scanner = runFetchJav("list", url, storage, event => {
     if (event.event === "listing_progress") {
       const now = Date.now();
-      if (now - lastScanEdit >= 3500 && !batch) {
+      if (event.stage === "page_start" && event.page <= 2 && now - lastScanEdit >= 3500 && !batch) {
         lastScanEdit = now;
         void safeEdit(ctx, status.message_id,
           "🔎 <b>FETCHJAV · QUICK SCAN</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
