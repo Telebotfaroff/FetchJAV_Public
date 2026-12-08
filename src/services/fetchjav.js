@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 
-export function runFetchJav(mode, url, outputDir, onEvent = () => {}) {
+export function runFetchJav(mode, url, outputDir, onEvent = () => {}, options = {}) {
   const python = process.env.PYTHON || "python3";
+  const quality = String(options.quality || "highest").toLowerCase();
   const child = spawn(python, ["-u", "worker/fetchjav_task.py", mode, url, resolve(outputDir)], {
     cwd: process.cwd(),
-    env: { ...process.env, PYTHONUNBUFFERED: "1" },
+    env: { ...process.env, RESOLUTION: quality, PYTHONUNBUFFERED: "1" },
     stdio: ["ignore", "pipe", "pipe"]
   });
 
