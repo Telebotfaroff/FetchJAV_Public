@@ -103,6 +103,7 @@ def main():
         if mode == "inspect":
             # Playlist probing is lightweight compared with downloading media.
             # Estimation failure must not break ordinary link inspection.
+            quality_options = site.get_available_qualities()
             try:
                 site._create_m3u8()
             except Exception as exc:
@@ -111,7 +112,8 @@ def main():
                  source=url, site=site.__class__.__name__,
                  estimated_size=site._estimated_size_bytes,
                  size_confidence=site._size_confidence,
-                 size_method=site._size_method)
+                 size_method=site._size_method,
+                 quality_options=quality_options)
             return
         if mode != "download":
             raise RuntimeError("Unknown task mode")
