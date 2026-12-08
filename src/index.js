@@ -129,23 +129,27 @@ function listingKeyboard(batchId, batch, page) {
   const keyboard = new InlineKeyboard();
   const start = page * LISTING_PAGE_SIZE;
   const visible = batch.entries.slice(start, start + LISTING_PAGE_SIZE);
-  for (let i = 0; i < visible.length; i += 2) {
-    const first = visible[i], second = visible[i + 1];
-    keyboard.text("⬇️ " + first.code.slice(0, 16), "download:" + first.id);
-    if (second) keyboard.text("⬇️ " + second.code.slice(0, 16), "download:" + second.id);
-    keyboard.row();
+  for (let i = 0; i < visible.length; i++) {
+    const entry = visible[i];
+    const selected = batch.selectedIds?.has(entry.id);
+    const label = (selected ? "☑ " : "＋ ") + String(entry.code || "Video").slice(0, 18);
+    keyboard.text(label, "listtoggle:" + batchId + ":" + entry.id).row();
   }
   const pages = Math.max(1, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE));
   if (pages > 1) {
-    if (page > 0) keyboard.text("‹ Prev", "listingpage:" + batchId + ":" + (page - 1));
-    keyboard.text((page + 1) + "/" + pages, "listingnoop");
+    if (page > 0) keyboard.text("‹ Previous", "listingpage:" + batchId + ":" + (page - 1));
+    keyboard.text("Page " + (page + 1) + "/" + pages, "listingnoop");
     if (page + 1 < pages) keyboard.text("Next ›", "listingpage:" + batchId + ":" + (page + 1));
     keyboard.row();
   }
-  keyboard.text("🚀 All new (" + batch.entries.length + ")", "listcount:" + batchId + ":" + batch.entries.length).row();
+  const selectedCount = batch.selectedIds?.size || 0;
+  keyboard.text("☑ Select page", "listselectpage:" + batchId + ":" + page)
+    .text("Clear", "listclear:" + batchId).row();
+  if (selectedCount) keyboard.text("🚀 Queue selected (" + selectedCount + ")", "listselected:" + batchId).row();
+  keyboard.text("⚡ Queue all new (" + batch.entries.length + ")", "listcount:" + batchId + ":" + batch.entries.length).row();
   keyboard.text("5", "listcount:" + batchId + ":5").text("10", "listcount:" + batchId + ":10")
     .text("20", "listcount:" + batchId + ":20").text("50", "listcount:" + batchId + ":50").row();
-  keyboard.text("✍️ Custom number", "listcustom:" + batchId);
+  keyboard.text("✍️ Custom quantity", "listcustom:" + batchId);
   return keyboard;
 }
 function qualityKeyboard(sessionId, options = []) {
@@ -191,13 +195,19 @@ function listingMessage(url, batch, page) {
   const pages = Math.max(1, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE));
   const start = page * LISTING_PAGE_SIZE;
   const lines = batch.entries.slice(start, start + LISTING_PAGE_SIZE).map((entry, i) =>
-    (start + i + 1) + ". <b>" + escapeHtml(entry.title).slice(0, 95) + "</b>");
-  return "🎬 <b>MISSAV · FULL LISTING SCAN</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-    "🌐 " + escapeHtml(new URL(url).pathname) + "\n" +
-    "📄 Listing pages scanned: <b>" + batch.pagesScanned + "</b>\n" +
-    "📦 New videos: <b>" + batch.entries.length + "</b> · ♻️ Duplicates skipped: <b>" + batch.duplicates + "</b>\n" +
-    "📑 Selection page: <b>" + (page + 1) + "/" + pages + "</b>\n\n" +
-    lines.join("\n") + "\n\nChoose videos, a preset quantity, or enter a custom number.";
+    "<b>" + (start + i + 1) + ".</b> " + escapeHtml(entry.title).slice(0, 100) +
+    "\n   <code>" + escapeHtml(entry.code || "VIDEO") + "</code>" +
+    (batch.selectedIds?.has(entry.id) ? "  ☑ <b>Selected</b>" : ""));
+  const selected = batch.selectedIds?.size || 0;
+  return "🎬 <b>MISSAV · BULK SELECTOR</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "🌐 <code>" + escapeHtml(new URL(url).pathname) + "</code>\n" +
+    "📄 Pages scanned  ·  <b>" + batch.pagesScanned + "</b>\n" +
+    "🆕 New videos  ·  <b>" + batch.entries.length + "</b>\n" +
+    "♻️ Duplicates  ·  <b>" + batch.duplicates + "</b>\n" +
+    "☑️ Selected  ·  <b>" + selected + "</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n" +
+    (lines.join("\n\n") || "<i>No videos on this page.</i>") +
+    "\n\n< i >Tap a video row to select it. Then queue your selection, or use a quantity preset.</i>".replace("< i >", "<i>");
 }
 async function refreshBulkDashboard(state, force = false) {
   if (!state?.messageId || state.closed) return;
@@ -255,12 +265,11 @@ async function refreshBulkDashboard(state, force = false) {
     if (state.closed && state.timer) { clearTimeout(state.timer); state.timer = null; }
   }
 }
-async function queueListingCount(ctx, batchId, requested) {
+async function queueListingEntries(ctx, batchId, requestedEntries) {
   const batch = listingBatches.get(batchId);
   if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
     return ctx.reply("This listing selection expired. Send the listing URL again.");
-  const count = Math.max(1, Math.min(batch.entries.length, Number.parseInt(requested, 10) || 0));
-  const selected = batch.entries.slice(0, count).filter(entry => sessions.has(entry.id));
+  const selected = requestedEntries.filter(entry => sessions.has(entry.id));
   if (!selected.length) return ctx.reply("No unprocessed videos remain in this selection.");
   const dashboard = await ctx.reply("🚀 <b>FETCHJAV · BULK CONTROL</b>\n\nStarting " + selected.length +
     " selected videos…", { parse_mode: "HTML" });
@@ -289,6 +298,14 @@ async function queueListingCount(ctx, batchId, requested) {
   }));
   bulkState.started = true;
   await refreshBulkDashboard(bulkState);
+}
+async function queueListingCount(ctx, batchId, requested) {
+  const batch = listingBatches.get(batchId);
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.reply("This listing selection expired. Send the listing URL again.");
+  const count = Math.max(1, Math.min(batch.entries.length, Number.parseInt(requested, 10) || 0));
+  const selected = batch.entries.slice(0, count).filter(entry => sessions.has(entry.id));
+  return queueListingEntries(ctx, batchId, selected);
 }
 async function inspectListing(ctx, url) {
   const status = await ctx.reply("🔎 <b>FETCHJAV · SCANNING ALL LISTING PAGES</b>\n\nDiscovering pagination and checking upload history…", { parse_mode: "HTML" });
@@ -350,7 +367,7 @@ async function inspectListing(ctx, url) {
     if (!entries.length) return safeEdit(ctx, status.message_id, "♻️ <b>ALL VIDEOS ALREADY PROCESSED</b>\n\nScanned " +
       (result.pages_scanned || 1) + " listing pages. No new videos remain.");
     const batchId = randomUUID();
-    const batch = { chatId: ctx.chat.id, userId: ctx.from.id, entries,
+    const batch = { chatId: ctx.chat.id, userId: ctx.from.id, entries, selectedIds: new Set(),
       pagesScanned: result.pages_scanned || 1, duplicates, url };
     listingBatches.set(batchId, batch);
     await safeEdit(ctx, status.message_id, listingMessage(url, batch, 0), {
@@ -379,8 +396,17 @@ async function inspectUrl(ctx, url) {
     const id = randomUUID();
     sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url, result, identity });
     const selectedQuality = defaultQualityLabel(defaultQuality);
-    const captionWithQuality = "🎬 <b>" + escapeHtml(result.title) + "</b>";
-    const keyboard = new InlineKeyboard().text("⬇️ Download · " + selectedQuality, "download:" + id);
+    const identityCode = identity.code || "Video";
+    const captionWithQuality = "🎬 <b>" + escapeHtml(result.title) + "</b>\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n" +
+      "🆔 <code>" + escapeHtml(identityCode) + "</code>\n" +
+      "🌐 " + escapeHtml(result.site || new URL(url).hostname) + "\n" +
+      "🎞 Default quality  ·  <b>" + escapeHtml(selectedQuality) + "</b>\n" +
+      (result.duration ? "⏱ " + formatDuration(result.duration) + "\n" : "") +
+      (result.estimated_size > 0 ? "📦 " + formatBytes(result.estimated_size) + "\n" : "") +
+      "\n<i>Ready to download</i>";
+    const keyboard = new InlineKeyboard()
+      .text("⬇️ Start download · " + selectedQuality, "download:" + id);
     if (result.thumbnail) {
       await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
       await ctx.replyWithPhoto(new InputFile(result.thumbnail), {
@@ -1223,6 +1249,60 @@ bot.command("cancel", async ctx => {
   task.cancelled = true;
   task.handle?.cancel();
   await ctx.reply("🛑 Cancellation requested. Any completed segments are kept for retry.");
+});
+bot.callbackQuery(/^listtoggle:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const match = ctx.callbackQuery.data.match(/^listtoggle:([^:]+):([^:]+)$/);
+  const batch = listingBatches.get(match?.[1]);
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This selection expired." });
+  const id = match[2];
+  if (!batch.entries.some(entry => entry.id === id)) return ctx.answerCallbackQuery({ text: "Video not found." });
+  if (!batch.selectedIds) batch.selectedIds = new Set();
+  if (batch.selectedIds.has(id)) batch.selectedIds.delete(id);
+  else batch.selectedIds.add(id);
+  const page = Math.min(Math.floor(batch.entries.findIndex(entry => entry.id === id) / LISTING_PAGE_SIZE),
+    Math.max(0, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE) - 1));
+  await ctx.answerCallbackQuery({ text: batch.selectedIds.has(id) ? "Added to selection" : "Removed from selection" });
+  await safeEdit(ctx, ctx.callbackQuery.message.message_id, listingMessage(batch.url, batch, page), {
+    reply_markup: listingKeyboard(match[1], batch, page)
+  });
+});
+bot.callbackQuery(/^listselectpage:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const match = ctx.callbackQuery.data.match(/^listselectpage:([^:]+):(\d+)$/);
+  const batch = listingBatches.get(match?.[1]);
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This selection expired." });
+  if (!batch.selectedIds) batch.selectedIds = new Set();
+  const page = Number(match[2]), start = page * LISTING_PAGE_SIZE;
+  for (const entry of batch.entries.slice(start, start + LISTING_PAGE_SIZE)) batch.selectedIds.add(entry.id);
+  await ctx.answerCallbackQuery({ text: "Current page selected" });
+  await safeEdit(ctx, ctx.callbackQuery.message.message_id, listingMessage(batch.url, batch, page), {
+    reply_markup: listingKeyboard(match[1], batch, page)
+  });
+});
+bot.callbackQuery(/^listclear:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const batchId = ctx.callbackQuery.data.slice("listclear:".length);
+  const batch = listingBatches.get(batchId);
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This selection expired." });
+  batch.selectedIds?.clear();
+  await ctx.answerCallbackQuery({ text: "Selection cleared" });
+  await safeEdit(ctx, ctx.callbackQuery.message.message_id, listingMessage(batch.url, batch, 0), {
+    reply_markup: listingKeyboard(batchId, batch, 0)
+  });
+});
+bot.callbackQuery(/^listselected:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const batchId = ctx.callbackQuery.data.slice("listselected:".length);
+  const batch = listingBatches.get(batchId);
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This selection expired." });
+  const selected = batch.entries.filter(entry => batch.selectedIds?.has(entry.id));
+  await ctx.answerCallbackQuery({ text: "Queueing " + selected.length + " selected videos…" });
+  await queueListingEntries(ctx, batchId, selected);
 });
 bot.callbackQuery(/^listingpage:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
