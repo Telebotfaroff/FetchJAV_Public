@@ -808,15 +808,15 @@ bot.on("message:text", async ctx => {
     const rawKeys = ctx.message.text.trim();
     if (rawKeys.startsWith("/")) return;
     try { await ctx.deleteMessage(); } catch {}
-    const keys = [...new Set(rawKeys.split(/[,;\\r\\n]+/).map(value => value.trim()).filter(Boolean))];
-    if (!keys.length || keys.some(key => key.length > 512 || /\\s/.test(key)))
+    const keys = [...new Set(rawKeys.split(/[,;\r\n]+/).map(value => value.trim()).filter(Boolean))];
+    if (!keys.length || keys.some(key => key.length > 512 || /\s/.test(key)))
       return ctx.reply("❌ Invalid API key format. Open /settings and try again.");
     try {
-      const count = await store.saveFileNextKeys(keys.join("\\n"));
-      fileNext.setKeys(keys.join("\\n"));
+      const count = await store.saveFileNextKeys(keys.join("\n"));
+      fileNext.setKeys(keys.join("\n"));
       process.env.FILENEXT_API_KEYS = keys.join(",");
       delete process.env.FILENEXT_API_KEY;
-      await ctx.reply("✅ <b>FileNext API keys saved securely.</b>\\n\\n🔑 Active keys: <b>" + count + "</b>\\n🎯 You can now select FileNext or Both in /settings.", { parse_mode: "HTML" });
+      await ctx.reply("✅ <b>FileNext API keys saved securely.</b>\n\n🔑 Active keys: <b>" + count + "</b>\n🎯 You can now select FileNext or Both in /settings.", { parse_mode: "HTML" });
     } catch (error) {
       console.error("[FetchJAV] Could not save FileNext credentials:", error.message);
       await ctx.reply("❌ Could not save FileNext API keys to the private database. Check the GitHub token's Contents write permission and try again.");
