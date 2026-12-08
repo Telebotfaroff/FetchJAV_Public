@@ -16,14 +16,15 @@ The bot uses:
 2. Send one JableTV or MissAV video-page URL.
 3. The bot resolves the page and displays its title and thumbnail.
 4. Press **Download**.
-5. The bot downloads the MP4, then uploads it to the configured Telegram destination.
-6. The bot removes the local MP4 after a successful upload. Failed uploads retain the file for recovery.
+5. The bot downloads the MP4, then delivers it to the selected destination: Telegram, FileNext, or both.
+6. FileNext deliveries send a share-link card with the video thumbnail and title to the configured FileNext chat, or back to the requesting chat when no separate chat is set.
+7. The bot removes local files only after every selected destination succeeds. Failed deliveries retain the original for recovery.
 
 Commands: `/start`, `/help`, `/status`, `/settings`, `/auto`, `/stopauto`, `/cancel`.
 
 Use `/auto` to start MissAV autopilot. It randomly chooses a page from the built-in MissAV home, actress, genre and maker listing set, scans up to page 15, checks every candidate against the private GitHub upload history, and queues up to three new videos per scanned page. `/auto status` shows whether autopilot is running and the queue load; `/stopauto` stops further scanning while already queued downloads/uploads finish. Auto mode applies backpressure when the download or upload queues reach twice their configured worker count, so it does not create an unbounded backlog. JableTV is not included in auto mode.
 
-Use `/settings` to independently increase or decrease download and upload workers from 1 to 3, and configure a dump channel. Choose **Set dump channel**, send its numeric `-100…` ID, and ensure the bot is an administrator with posting permission. Send `off` to return to the requesting chat. Settings are saved in `fetchjav/settings.json` in the private GitHub database and restored after restart. Videos above 1.95 GB are split with FFmpeg stream-copy segmentation; parts are size-checked and the segment duration is reduced and retried if needed. The WZGram process accepts concurrent upload jobs with a hard ceiling of three; the Node queue applies the selected limit.
+Use `/settings` to independently increase or decrease download and upload workers from 1 to 3, configure the Telegram dump channel, and select **Telegram**, **FileNext**, or **Both** as the upload destination. FileNext share cards can be sent to a separate chat; choose **Set FileNext chat**, send its numeric chat ID, or send `off` to fall back to the requesting chat. Choose **Set dump channel**, send its numeric `-100…` ID, and ensure the bot is an administrator with posting permission. Send `off` to return to the requesting chat. Settings are saved in `fetchjav/settings.json` in the private GitHub database and restored after restart. Videos above 1.95 GB are split with FFmpeg stream-copy segmentation; parts are size-checked and the segment duration is reduced and retried if needed. The WZGram process accepts concurrent upload jobs with a hard ceiling of three; the Node queue applies the selected limit.
 
 ### Configure
 
@@ -41,7 +42,7 @@ Optional tuning:
 - `RESOLUTION=highest` (highest, lowest, 1080, 720, 480, 360)
 - `DOWNLOAD_DIR=./downloads`
 
-The bot account must be able to post in `UPLOAD_CHAT_ID` when a channel/group destination is configured.
+For FileNext, add one or more API keys to the private GitHub database `config/secrets.json` using `FILENEXT_API_KEY` or comma-separated `FILENEXT_API_KEYS` (or set them in `.env`). Keys are never displayed in `/settings`. The client rotates across configured keys and tracks the documented 10 GB/day and 60 requests/minute per-key limits for the current runtime. FileNext standard API uploads are limited to 2 GiB per request; larger videos are split into parts and each part receives its own share link.\n\nThe bot account must be able to post in the Telegram dump channel and the FileNext notification chat when either is a channel/group.
 
 ### Run with Docker
 
