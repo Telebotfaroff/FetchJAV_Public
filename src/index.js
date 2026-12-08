@@ -612,7 +612,7 @@ function settingsHomeText() {
     "Destination: <b>" + destination + "</b>\n" +
     "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\n" +
     "🧩 <b>Segments per video:</b> " + segmentWorkers + "/16\n" +
-    "🎞 <b>Default quality:</b>  + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n\n" +
+    "🎞 <b>Default quality:</b> " + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n\n" +
     "📡 <b>Telegram</b>\n" +
     "Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\n\n" +
     "☁️ <b>FileNext</b>\n" +
