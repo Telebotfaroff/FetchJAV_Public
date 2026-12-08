@@ -108,107 +108,105 @@ export class FileNextClient {
       .replace(/[\/\\\x00-\x1f\x7f]/g, "_").slice(0, 255);
     if (!name) throw new Error("Invalid FileNext filename.");
 
-    const reservation = this.reserveKey(info.size);
-    if (!reservation) {
-      throw new FileNextError(
-        "All FileNext API keys are at their daily quota or per-minute request limit.",
-        { status: 429 }
-      );
-    }
-
-    const { key, index, state } = reservation;
-    const form = new FormData();
-    const source = createReadStream(filePath, { highWaterMark: STREAM_HIGH_WATER_MARK });
-    let sent = 0;
-    let lastProgressAt = 0;
-    const meter = new Transform({
-      transform(chunk, encoding, callback) {
-        sent += chunk.length;
-        const now = Date.now();
-        if (now - lastProgressAt >= 400 || sent >= info.size) {
-          lastProgressAt = now;
-          try { onProgress({ sent: Math.min(sent, info.size), total: info.size }); } catch {}
+    let lastKeyError = null;
+    for (let attempt = 0; attempt < this.keys.length; attempt++) {
+      const reservation = this.reserveKey(info.size);
+      if (!reservation) break;
+      const { key, index, state } = reservation;
+      const form = new FormData();
+      const source = createReadStream(filePath, { highWaterMark: STREAM_HIGH_WATER_MARK });
+      let sent = 0;
+      let lastProgressAt = 0;
+      let reservationReleased = false;
+      const meter = new Transform({
+        transform(chunk, encoding, callback) {
+          sent += chunk.length;
+          const now = Date.now();
+          if (now - lastProgressAt >= 400 || sent >= info.size) {
+            lastProgressAt = now;
+            try { onProgress({ sent: Math.min(sent, info.size), total: info.size }); } catch {}
+          }
+          callback(null, chunk);
         }
-        callback(null, chunk);
-      }
-    });
-    source.on("error", error => meter.destroy(error));
-    source.pipe(meter);
-
-    form.append("file", meter, {
-      filename: name,
-      contentType: mimeType,
-      knownLength: info.size
-    });
-    form.append("name", name);
-
-    let reservationCommitted = false;
-    try {
-      // Explicit Content-Length avoids falling back to chunked transfer
-      // encoding on servers/proxies that handle fixed-length bodies better.
-      const contentLength = await getFormLength(form);
-      const response = await request(this.apiBase + "/upload", {
-        method: "POST",
-        headers: {
-          ...form.getHeaders(),
-          "Content-Length": String(contentLength),
-          Authorization: "Bearer " + key
-        },
-        body: form,
-        headersTimeout: Number(process.env.FILENEXT_TIMEOUT_MS || 600000),
-        bodyTimeout: Number(process.env.FILENEXT_TIMEOUT_MS || 600000)
       });
+      source.on("error", error => meter.destroy(error));
+      source.pipe(meter);
+      form.append("file", meter, {
+        filename: name,
+        contentType: mimeType,
+        knownLength: info.size
+      });
+      form.append("name", name);
 
-      const bodyText = await response.body.text();
-      let payload;
-      try { payload = JSON.parse(bodyText); } catch { payload = null; }
+      try {
+        const contentLength = await getFormLength(form);
+        const response = await request(this.apiBase + "/upload", {
+          method: "POST",
+          headers: {
+            ...form.getHeaders(),
+            "Content-Length": String(contentLength),
+            Authorization: "Bearer " + key
+          },
+          body: form,
+          headersTimeout: Number(process.env.FILENEXT_TIMEOUT_MS || 600000),
+          bodyTimeout: Number(process.env.FILENEXT_TIMEOUT_MS || 600000)
+        });
 
-      if (response.status >= 200 && response.status < 300) {
-        if (!payload?.file_id || !payload?.share_url) {
-          throw new FileNextError(
-            "FileNext returned an incomplete upload response.",
-            { status: response.status }
-          );
+        const bodyText = await response.body.text();
+        let payload;
+        try { payload = JSON.parse(bodyText); } catch { payload = null; }
+
+        if (response.status >= 200 && response.status < 300) {
+          if (!payload?.file_id || !payload?.share_url) {
+            throw new FileNextError(
+              "FileNext returned an incomplete upload response.",
+              { status: response.status }
+            );
+          }
+          this.releaseReservation(state, info.size);
+          reservationReleased = true;
+          state.bytes += info.size;
+          onProgress({ sent: info.size, total: info.size });
+          return {
+            ...payload,
+            size: Number(payload.size ?? info.size),
+            key_index: index + 1
+          };
         }
-        this.releaseReservation(state, info.size);
-        state.bytes += info.size;
-        reservationCommitted = true;
-        onProgress({ sent: info.size, total: info.size });
-        return {
-          ...payload,
-          size: Number(payload.size ?? info.size),
-          key_index: index + 1
-        };
-      }
 
-      const code = String(payload?.code || payload?.error_code || "").toLowerCase();
-      const error = new FileNextError(
-        payload?.error || payload?.message || payload?.code ||
-          "FileNext returned HTTP " + response.status,
-        {
-          status: response.status,
-          code: payload?.code || null,
-          retryAfter: Number(response.headers["retry-after"]) || null
-        }
-      );
+        const code = String(payload?.code || payload?.error_code || "").toLowerCase();
+        const error = new FileNextError(
+          payload?.error || payload?.message || payload?.code ||
+            "FileNext returned HTTP " + response.status,
+          {
+            status: response.status,
+            code: payload?.code || null,
+            retryAfter: Number(response.headers["retry-after"]) || null
+          }
+        );
 
-      // Authentication and rate/quota errors are key-specific. Do not retry
-      // 413 or 5xx automatically: the server may have accepted bytes before
-      // returning an ambiguous failure, and a blind retry can create duplicates.
-      if ([401, 403, 429].includes(response.status)) {
-        if (response.status === 429 && /daily|quota|limit/.test(code)) {
-          error.message += " (this key appears to have exhausted its quota)";
+        // These responses reject the credential or its quota before accepting
+        // the upload, so trying another configured key is safe.
+        if ([401, 403, 429].includes(response.status)) {
+          lastKeyError = error;
+          continue;
         }
+        // Do not blindly replay 5xx or transport failures: the server may
+        // have stored the file before the connection/response failed.
         throw error;
+      } catch (error) {
+        if (error instanceof FileNextError) throw error;
+        throw new FileNextError("FileNext upload failed: " + error.message, { status: 0 });
+      } finally {
+        if (!reservationReleased) this.releaseReservation(state, info.size);
+        if (!source.destroyed) source.destroy();
+        if (!meter.destroyed) meter.destroy();
       }
-      throw error;
-    } catch (error) {
-      if (error instanceof FileNextError) throw error;
-      throw new FileNextError("FileNext upload failed: " + error.message, { status: 0 });
-    } finally {
-      if (!reservationCommitted) this.releaseReservation(state, info.size);
-      if (!source.destroyed) source.destroy();
-      if (!meter.destroyed) meter.destroy();
     }
+
+    throw lastKeyError || new FileNextError(
+      "All FileNext API keys are at their daily quota or per-minute request limit.",
+      { status: 429 }
+    );
   }
 }
