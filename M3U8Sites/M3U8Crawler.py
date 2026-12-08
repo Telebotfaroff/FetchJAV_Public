@@ -546,6 +546,7 @@ class M3U8Crawler:
             float(getattr(self, 'segment_retry_max_delay', 6.0)))
         self._filename_mode = config.get_filename_mode()
         self._progress_callback = None   # (downloaded, total, speed_bps) -> None
+        self._phase_callback = None      # (phase, current, total) -> None
         self._speed_lock = threading.Lock()
         self._bytes_downloaded = 0
         self._speed_start = 0.0
@@ -806,11 +807,28 @@ class M3U8Crawler:
                     with open(seg, 'rb') as f:
                         shutil.copyfileobj(f, out, 1024 * 1024)
                     remaining -= 1
-                    print(f'\r合成影片中, 剩餘 {remaining} 個片段', end="")
+                    completed = n - remaining
+                    phase_callback = getattr(self, '_phase_callback', None)
+                    if phase_callback:
+                        try:
+                            phase_callback('merging', completed, n)
+                        except Exception:
+                            pass
+                    # Keep Colab logs readable: report at most ~100 checkpoints,
+                    # rather than printing once for every tiny transport segment.
+                    checkpoint = max(1, n // 100)
+                    if completed == n or completed % checkpoint == 0:
+                        print(f'\r[FetchJAV] Assembling MP4: {completed}/{n} segments', end="", flush=True)
             print()
             if self._cancel_job:
                 return 0
 
+            phase_callback = getattr(self, '_phase_callback', None)
+            if phase_callback:
+                try:
+                    phase_callback('remuxing', 0, 1)
+                except Exception:
+                    pass
             ok = self._remux_to_mp4(merged, out_mp4, workdir)
             if self._cancel_job:
                 return 0
