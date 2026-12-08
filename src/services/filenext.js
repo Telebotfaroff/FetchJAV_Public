@@ -153,11 +153,11 @@ export class FileNextClient {
         let payload;
         try { payload = JSON.parse(bodyText); } catch { payload = null; }
 
-        if (response.status >= 200 && response.status < 300) {
+        if (response.statusCode >= 200 && response.statusCode < 300) {
           if (!payload?.file_id || !payload?.share_url) {
             throw new FileNextError(
               "FileNext returned an incomplete upload response.",
-              { status: response.status }
+              { status: response.statusCode }
             );
           }
           this.releaseReservation(state, info.size);
@@ -174,9 +174,9 @@ export class FileNextClient {
         const code = String(payload?.code || payload?.error_code || "").toLowerCase();
         const error = new FileNextError(
           payload?.error || payload?.message || payload?.code ||
-            "FileNext returned HTTP " + response.status,
+            "FileNext returned HTTP " + response.statusCode,
           {
-            status: response.status,
+            status: response.statusCode,
             code: payload?.code || null,
             retryAfter: Number(response.headers["retry-after"]) || null
           }
@@ -184,7 +184,7 @@ export class FileNextClient {
 
         // These responses reject the credential or its quota before accepting
         // the upload, so trying another configured key is safe.
-        if ([401, 403, 429].includes(response.status)) {
+        if ([401, 403, 429].includes(response.statusCode)) {
           lastKeyError = error;
           continue;
         }
@@ -193,7 +193,15 @@ export class FileNextClient {
         throw error;
       } catch (error) {
         if (error instanceof FileNextError) throw error;
-        throw new FileNextError("FileNext upload failed: " + error.message, { status: 0 });
+        const transportCode = error?.code || error?.cause?.code || null;
+        const transportName = error?.name || "NetworkError";
+        const detail = error?.message || String(error);
+        throw new FileNextError(
+          "FileNext transport failure" +
+            (transportCode ? " [" + transportCode + "]" : " [" + transportName + "]") +
+            ": " + detail,
+          { status: 0, code: transportCode }
+        );
       } finally {
         if (!reservationReleased) this.releaseReservation(state, info.size);
         if (!source.destroyed) source.destroy();
