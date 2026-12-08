@@ -76,6 +76,12 @@ def main():
     mode, url, output_dir = sys.argv[1:4]
     os.makedirs(output_dir, exist_ok=True)
 
+    if mode == "list":
+        from M3U8Sites.SiteMissAV import MissAVBrowser
+        videos = MissAVBrowser.fetch_page(url)
+        emit("result", source=url, count=len(videos), videos=videos)
+        return
+
     import config
     workers = config.normalize_max_workers_per_video(
         os.environ.get("MAX_WORKERS_PER_VIDEO", "4"))
