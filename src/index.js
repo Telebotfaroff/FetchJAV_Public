@@ -28,6 +28,7 @@ const uploadQueue = new PQueue({ concurrency: uploadConcurrency });
 const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
 const sessions = new Map();
 const listingBatches = new Map();
+const pendingListingCounts = new Map();
 const activeDownloads = new Map();
 const activeCodes = new Set();
 const autoRuns = new Map();
@@ -105,44 +106,86 @@ async function safeEdit(ctx, messageId, text, extra = {}) {
     }
   }
 }
+const LISTING_PAGE_SIZE = 8;
+function listingKeyboard(batchId, batch, page) {
+  const keyboard = new InlineKeyboard();
+  const start = page * LISTING_PAGE_SIZE;
+  const visible = batch.entries.slice(start, start + LISTING_PAGE_SIZE);
+  for (let i = 0; i < visible.length; i += 2) {
+    const first = visible[i], second = visible[i + 1];
+    keyboard.text("⬇️ " + first.code.slice(0, 16), "download:" + first.id);
+    if (second) keyboard.text("⬇️ " + second.code.slice(0, 16), "download:" + second.id);
+    keyboard.row();
+  }
+  const pages = Math.max(1, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE));
+  if (pages > 1) {
+    if (page > 0) keyboard.text("‹ Prev", "listingpage:" + batchId + ":" + (page - 1));
+    keyboard.text((page + 1) + "/" + pages, "listingnoop");
+    if (page + 1 < pages) keyboard.text("Next ›", "listingpage:" + batchId + ":" + (page + 1));
+    keyboard.row();
+  }
+  keyboard.text("🚀 All new (" + batch.entries.length + ")", "listcount:" + batchId + ":" + batch.entries.length).row();
+  keyboard.text("5", "listcount:" + batchId + ":5").text("10", "listcount:" + batchId + ":10")
+    .text("20", "listcount:" + batchId + ":20").text("50", "listcount:" + batchId + ":50").row();
+  keyboard.text("✍️ Custom number", "listcustom:" + batchId);
+  return keyboard;
+}
+function listingMessage(url, batch, page) {
+  const pages = Math.max(1, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE));
+  const start = page * LISTING_PAGE_SIZE;
+  const lines = batch.entries.slice(start, start + LISTING_PAGE_SIZE).map((entry, i) =>
+    (start + i + 1) + ". <b>" + escapeHtml(entry.title).slice(0, 95) + "</b>");
+  return "🎬 <b>MISSAV · FULL LISTING SCAN</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "🌐 " + escapeHtml(new URL(url).pathname) + "\n" +
+    "📄 Listing pages scanned: <b>" + batch.pagesScanned + "</b>\n" +
+    "📦 New videos: <b>" + batch.entries.length + "</b> · ♻️ Duplicates skipped: <b>" + batch.duplicates + "</b>\n" +
+    "📑 Selection page: <b>" + (page + 1) + "/" + pages + "</b>\n\n" +
+    lines.join("\n") + "\n\nChoose videos, a preset quantity, or enter a custom number.";
+}
+async function queueListingCount(ctx, batchId, requested) {
+  const batch = listingBatches.get(batchId);
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.reply("This listing selection expired. Send the listing URL again.");
+  const count = Math.max(1, Math.min(batch.entries.length, Number.parseInt(requested, 10) || 0));
+  let queued = 0;
+  for (const entry of batch.entries.slice(0, count)) {
+    if (!sessions.has(entry.id)) continue;
+    try { await downloadAndDeliver(ctx, entry.id, { acknowledge: false }); queued++; }
+    catch (error) { console.error("[FetchJAV] Listing queue error:", error.message); }
+  }
+  await ctx.reply("🚀 Queued <b>" + queued + "</b> of " + count +
+    " requested videos. Normal worker limits apply.", { parse_mode: "HTML" });
+}
 async function inspectListing(ctx, url) {
-  const status = await ctx.reply("🔎 <b>FETCHJAV · READING MISSAV LISTING</b>\n\nFetching videos from this page…", { parse_mode: "HTML" });
+  const status = await ctx.reply("🔎 <b>FETCHJAV · SCANNING ALL LISTING PAGES</b>\n\nDiscovering pagination and checking upload history…", { parse_mode: "HTML" });
   try {
     const result = await runFetchJav("list", url, storage).promise;
     const videos = result.videos || [];
-    if (!videos.length) {
-      return safeEdit(ctx, status.message_id, "📭 <b>NO VIDEOS FOUND</b>\n\nThis MissAV listing page returned no video cards. Try another page URL.");
-    }
+    if (!videos.length) return safeEdit(ctx, status.message_id, "📭 <b>NO VIDEOS FOUND</b>\n\nNo videos were found across listing pagination.");
     const entries = [];
-    for (const video of videos.slice(0, 20)) {
+    let duplicates = 0;
+    for (const video of videos) {
       if (!video.url) continue;
       const identity = identifyVideo(video.url);
-      if (identity.code && activeCodes.has(identity.code)) continue;
+      if (identity.code && activeCodes.has(identity.code)) { duplicates++; continue; }
       let previous;
       try { previous = await store.isUploaded(identity.code, video.url); }
       catch (error) { console.error("[FetchJAV] Listing duplicate check failed:", error.message); continue; }
-      if (previous) continue;
+      if (previous) { duplicates++; continue; }
       const id = randomUUID();
       sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url: video.url,
         result: { title: video.title || identity.code || "MissAV video", thumbnail: video.thumbnail || "", site: "MissAV" }, identity });
       entries.push({ id, title: video.title || identity.code || "MissAV video", code: identity.code || "Video" });
     }
-    if (!entries.length) {
-      return safeEdit(ctx, status.message_id, "♻️ <b>ALL VIDEOS ALREADY PROCESSED</b>\n\nNo new videos were found on this listing page.");
-    }
-    const keyboard = new InlineKeyboard();
-    for (const entry of entries) keyboard.text("⬇️ " + entry.code.slice(0, 18), "download:" + entry.id).row();
+    if (!entries.length) return safeEdit(ctx, status.message_id, "♻️ <b>ALL VIDEOS ALREADY PROCESSED</b>\n\nScanned " +
+      (result.pages_scanned || 1) + " listing pages. No new videos remain.");
     const batchId = randomUUID();
-    listingBatches.set(batchId, { chatId: ctx.chat.id, userId: ctx.from.id, ids: entries.map(x => x.id) });
-    keyboard.text("🚀 Download all new (" + entries.length + ")", "listall:" + batchId);
-    const lines = entries.map((entry, i) => (i + 1) + ". <b>" + escapeHtml(entry.title).slice(0, 110) + "</b>");
-    await safeEdit(ctx, status.message_id,
-      "🎬 <b>MISSAV · LISTING FOUND</b>\n" +
-      "━━━━━━━━━━━━━━━━━━━━\n" +
-      "🌐 " + escapeHtml(new URL(url).pathname) + "\n" +
-      "📦 New videos: <b>" + entries.length + "</b>\n\n" +
-      lines.join("\n") + "\n\nChoose an individual video or queue all new videos.",
-      { reply_markup: keyboard });
+    const batch = { chatId: ctx.chat.id, userId: ctx.from.id, entries,
+      pagesScanned: result.pages_scanned || 1, duplicates, url };
+    listingBatches.set(batchId, batch);
+    await safeEdit(ctx, status.message_id, listingMessage(url, batch, 0), {
+      reply_markup: listingKeyboard(batchId, batch, 0)
+    });
   } catch (error) {
     await safeEdit(ctx, status.message_id, "❌ <b>MISSAV LISTING FAILED</b>\n\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
   }
@@ -592,21 +635,34 @@ bot.command("cancel", async ctx => {
   task.handle?.cancel();
   await ctx.reply("🛑 Cancellation requested. Any completed segments are kept for retry.");
 });
-bot.callbackQuery(/^listall:/, async ctx => {
+bot.callbackQuery(/^listingpage:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  const batchId = ctx.callbackQuery.data.slice("listall:".length);
+  const match = ctx.callbackQuery.data.match(/^listingpage:([^:]+):(\\d+)$/);
+  const batchId = match[1], batch = listingBatches.get(match[1]);
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This listing selection expired." });
+  const page = Math.min(Number(match[2]), Math.max(0, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE) - 1));
+  await ctx.answerCallbackQuery();
+  await safeEdit(ctx, ctx.callbackQuery.message.message_id, listingMessage(batch.url, batch, page), {
+    reply_markup: listingKeyboard(batchId, batch, page)
+  });
+});
+bot.callbackQuery("listingnoop", ctx => ctx.answerCallbackQuery());
+bot.callbackQuery(/^listcount:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const match = ctx.callbackQuery.data.match(/^listcount:([^:]+):(\\d+)$/);
+  await ctx.answerCallbackQuery({ text: "Queueing selected quantity…" });
+  await queueListingCount(ctx, match[1], match[2]);
+});
+bot.callbackQuery(/^listcustom:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const batchId = ctx.callbackQuery.data.slice("listcustom:".length);
   const batch = listingBatches.get(batchId);
-  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id) {
-    return ctx.answerCallbackQuery({ text: "This listing card expired." });
-  }
-  await ctx.answerCallbackQuery({ text: "Queueing new videos…" });
-  listingBatches.delete(batchId);
-  let queued = 0;
-  for (const id of batch.ids) {
-    try { await downloadAndDeliver(ctx, id, { acknowledge: false }); queued++; }
-    catch (error) { console.error("[FetchJAV] Bulk listing queue error:", error.message); }
-  }
-  await ctx.reply("🚀 Queued " + queued + " new videos. Downloads and uploads will use your normal worker queues.");
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This listing selection expired." });
+  pendingListingCounts.set(String(ctx.from.id), batchId);
+  await ctx.answerCallbackQuery();
+  await ctx.reply("✍️ Send how many videos to queue (1–" + batch.entries.length + ").");
 });
 bot.callbackQuery(/^download:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
@@ -619,10 +675,21 @@ bot.callbackQuery(/^download:/, async ctx => {
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
-  const url = ctx.message.text.trim();
-  if (!supportedUrl(url)) {
-    return ctx.reply("Send one supported JableTV or MissAV video-page URL.");
+  const pendingBatchId = pendingListingCounts.get(String(ctx.from.id));
+  if (pendingBatchId) {
+    pendingListingCounts.delete(String(ctx.from.id));
+    const batch = listingBatches.get(pendingBatchId);
+    const raw = ctx.message.text.trim();
+    if (!/^\\d+$/.test(raw)) return ctx.reply("Please send a whole number, such as 20.");
+    if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+      return ctx.reply("That listing selection expired. Send the listing URL again.");
+    const count = Number(raw);
+    if (count < 1 || count > batch.entries.length)
+      return ctx.reply("Enter a number between 1 and " + batch.entries.length + ".");
+    return queueListingCount(ctx, pendingBatchId, count);
   }
+  const url = ctx.message.text.trim();
+  if (!supportedUrl(url)) return ctx.reply("Send one supported JableTV or MissAV video-page URL.");
   await inspectUrl(ctx, url);
 });
 bot.catch(error => console.error("[Telegram] Update error:", error));
