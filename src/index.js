@@ -427,7 +427,6 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
               }
             });
             fileNextResults.push(result);
-          }
           const keyboard = new InlineKeyboard();
           for (let i = 0; i < fileNextResults.length; i++) {
             keyboard.url(fileNextResults.length > 1 ? "▶️ Part " + (i + 1) + "/" + fileNextResults.length : "▶️ Watch on FileNext", fileNextResults[i].share_url).row();
@@ -436,7 +435,6 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
             "☁️ <b>FileNext upload complete</b>\n" +
             "📦 " + formatBytes(file.size) + "\n" +
             "🎞 " + file.width + "×" + file.height + "\n" +
-            "\n" +
             "🔗 Tap the button below to watch or open the FileNext link.";
           if (file.thumbnail) {
             await ctx.api.sendPhoto(linkDestination, new InputFile(file.thumbnail), {
@@ -486,7 +484,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
       } catch (error) {
         console.error("[FetchJAV] Delivery failed:", error);
         const partial = (doTelegram && sentMessages.length ? "Telegram completed for " + sentMessages.length + " part(s). " : "") +
-          (doFileNext && fileNextResults.length ? "FileNext uploaded " + fileNextResults.length + " part(s). " : "");
+          (doFileNext && fileNextResults.length ? "FileNext upload completed. " : "");
         await updateStatus(
           "❌ <b>FETCHJAV · DELIVERY FAILED</b>\n\n" +
           "📄 " + escapeHtml(file.title) + "\n" +
