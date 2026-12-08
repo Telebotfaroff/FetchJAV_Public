@@ -30,6 +30,7 @@ let defaultQuality = VALID_DEFAULT_QUALITIES.has(String(savedWorkerSettings.defa
 const defaultQualityLabel = value => value === "highest" ? "Best available" : value + "p";
 const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 3, 2);
 const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 3, 2);
+const assemblyConcurrency = clamp(savedWorkerSettings.assembly_workers, 1, 3, 1);
 let segmentWorkers = clamp(savedWorkerSettings.segment_workers ?? process.env.MAX_WORKERS_PER_VIDEO, 1, 16, 4);
 let fileNextChunkWorkers = clamp(savedWorkerSettings.filenext_chunk_workers ?? process.env.FILENEXT_CHUNK_WORKERS, 1, 8, 6);
 process.env.FILENEXT_CHUNK_WORKERS = String(fileNextChunkWorkers);
@@ -37,6 +38,7 @@ let dumpChannel = savedWorkerSettings.dump_channel ?? process.env.UPLOAD_CHAT_ID
 let uploadDestination = savedWorkerSettings.upload_destination ?? "telegram";
 let fileNextChat = savedWorkerSettings.filenext_chat ?? "off";
 const downloadQueue = new PQueue({ concurrency: downloadConcurrency });
+const assemblyQueue = new PQueue({ concurrency: assemblyConcurrency });
 const uploadQueue = new PQueue({ concurrency: uploadConcurrency });
 const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
 const sessions = new Map();
@@ -389,14 +391,44 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     if (state.cancelled) handle.cancel();
     const file = await handle.promise;
     return { ...file, startedAt, downloadSeconds: (Date.now() - startedAt) / 1000 };
-  }).then(async file => {
+  }).then(async downloaded => {
     await updateStatus(
-      "✅ <b>DOWNLOAD COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
+      "🧩 <b>FETCHJAV · WAITING FOR ASSEMBLY</b>\n\n📄 " + escapeHtml(session.result.title || "Video") +
+      "\n📦 Segments downloaded successfully.\n\n⏳ Waiting for an assembly worker…");
+    const file = await assemblyQueue.add(async () => {
+      if (state.cancelled) throw new Error("Cancelled before assembly started");
+      await updateStatus(
+        "🧩 <b>FETCHJAV · ASSEMBLING MP4</b>\n\n📄 " + escapeHtml(session.result.title || "Video") +
+        "\n⚙️ Merging downloaded segments and preparing the final MP4…");
+      const assemblyStartedAt = Date.now();
+      let lastAssemblyUpdate = 0;
+      const handle = runFetchJav("assemble", session.url, storage, async event => {
+        const now = Date.now();
+        if (event.event !== "phase" || now - lastAssemblyUpdate < 4000) return;
+        lastAssemblyUpdate = now;
+        const percent = event.total > 0
+          ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100))) : 0;
+        await updateStatus(
+          "🧩 <b>FETCHJAV · ASSEMBLING MP4</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+          "📄 <b>" + escapeHtml(session.result.title || "Video") + "</b>\n" +
+          "📊 Assembly: <b>" + percent + "%</b>\n" +
+          "<code>" + progressBar(event.current, event.total) + "</code>\n\n" +
+          "<i>Combining segments and remuxing the MP4…</i>");
+      }, { quality, workers: segmentWorkers });
+      state.handle = handle;
+      if (state.cancelled) handle.cancel();
+      const assembled = await handle.promise;
+      return { ...assembled, startedAt: downloaded.startedAt,
+        downloadSeconds: downloaded.downloadSeconds,
+        assemblySeconds: (Date.now() - assemblyStartedAt) / 1000 };
+    });
+    await updateStatus(
+      "✅ <b>DOWNLOAD & ASSEMBLY COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
       "\n📦 " + formatBytes(file.size) +
       "\n🎞 " + file.width + "×" + file.height +
       "\n⏱ " + formatDuration(file.duration) +
       (file.estimated_size > 0 ? "\n📐 Estimate: " + formatBytes(file.estimated_size) : "") +
-      "\n\n⏳ Waiting for Telegram upload…");
+      "\n\n⏳ Waiting for an upload worker…");
     console.log("[FetchJAV] Upload queued. Active: " + uploadQueue.pending + ", waiting: " + uploadQueue.size);
     await uploadQueue.add(async () => {
       console.log("[FetchJAV] Upload worker picked up: " + file.path);
@@ -604,7 +636,7 @@ function settingsHomeText() {
   return "⚙️ <b>FETCHJAV SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "📤 <b>Delivery</b>\n" +
     "Destination: <b>" + destination + "</b>\n" +
-    "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\n" +
+    "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · 🧩 Assembly: <b>" + assemblyQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\n" +
     "🧩 <b>Segments per video:</b> " + segmentWorkers + "/16\n" +
     "🎞 <b>Default quality:</b> " + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n\n" +
     "📡 <b>Telegram</b>\n" +
@@ -646,17 +678,20 @@ function qualitySettingsKeyboard() {
 function workerSettingsText() {
   return "⚙️ <b>WORKER SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "⬇️ Download workers: <b>" + downloadQueue.concurrency + "/3</b>\n" +
+    "🧩 Assembly workers: <b>" + assemblyQueue.concurrency + "/3</b>\n" +
     "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n" +
-    "🧩 Segment workers per video: <b>" + segmentWorkers + "/16</b>\n\n" +
-    "<i>Download/upload workers control simultaneous videos and uploads. Segment workers control parallel media requests inside each video. Higher values may not always be faster. Changes apply to new downloads.</i>";
+    "🧵 Segment workers per video: <b>" + segmentWorkers + "/16</b>\n\n" +
+    "<i>Each stage has its own queue. Completed downloads move to assembly, then to upload automatically.</i>";
 }
 function workerSettingsKeyboard() {
   return new InlineKeyboard()
     .text("⬇️ Download −", "workers:download:" + Math.max(1, downloadQueue.concurrency - 1))
     .text("＋", "workers:download:" + Math.min(3, downloadQueue.concurrency + 1)).row()
+    .text("🧩 Assembly −", "workers:assembly:" + Math.max(1, assemblyQueue.concurrency - 1))
+    .text("＋", "workers:assembly:" + Math.min(3, assemblyQueue.concurrency + 1)).row()
     .text("⬆️ Upload −", "workers:upload:" + Math.max(1, uploadQueue.concurrency - 1))
     .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1)).row()
-    .text("🧩 Segments −", "workers:segments:" + Math.max(1, segmentWorkers - 1))
+    .text("🧵 Segments −", "workers:segments:" + Math.max(1, segmentWorkers - 1))
     .text("＋", "workers:segments:" + Math.min(16, segmentWorkers + 1)).row()
     .text("‹ Back to settings", "settings:home");
 }
@@ -958,7 +993,7 @@ bot.callbackQuery(/^defaultquality:(highest|1080|720|480|360)$/, async ctx => {
     await ctx.reply("⚠️ Could not save default quality: " + String(error.message).slice(0, 300));
   }
 });
-bot.callbackQuery(/^workers:(download|upload|segments):(\d+)$/, async ctx => {
+bot.callbackQuery(/^workers:(download|assembly|upload|segments):(\d+)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const [, type, rawValue] = ctx.callbackQuery.data.match(/^workers:(download|upload|segments):(\d+)$/);
   const value = Number(rawValue);
@@ -967,6 +1002,7 @@ bot.callbackQuery(/^workers:(download|upload|segments):(\d+)$/, async ctx => {
     return ctx.answerCallbackQuery({ text: "Invalid worker count.", show_alert: true });
   await ctx.answerCallbackQuery({ text: "Saving worker settings…" });
   if (type === "download") downloadQueue.concurrency = value;
+  else if (type === "assembly") assemblyQueue.concurrency = value;
   else if (type === "upload") uploadQueue.concurrency = value;
   else segmentWorkers = value;
   try {
