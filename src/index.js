@@ -9,6 +9,7 @@ import { WzgramUploader } from "./services/wzgram.js";
 import { GitHubStore, identifyVideo } from "./services/github-store.js";
 import { applyPrivateConfig } from "./services/config.js";
 import { splitForTelegram } from "./services/splitter.js";
+import { FileNextClient } from "./services/filenext.js";
 
 const store = new GitHubStore();
 const privateConfig = await store.loadConfig();
@@ -20,11 +21,14 @@ for (const key of ["BOT_TOKEN", "API_ID", "API_HASH"]) {
 
 const bot = new Bot(process.env.BOT_TOKEN);
 const uploader = new WzgramUploader();
+const fileNext = new FileNextClient();
 const storage = resolve(process.env.DOWNLOAD_DIR || "./downloads");
 const savedWorkerSettings = await store.loadWorkerSettings();
 const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 3, 2);
 const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 3, 2);
 let dumpChannel = savedWorkerSettings.dump_channel ?? process.env.UPLOAD_CHAT_ID ?? "";
+let uploadDestination = savedWorkerSettings.upload_destination ?? "telegram";
+let fileNextChat = savedWorkerSettings.filenext_chat ?? "off";
 const downloadQueue = new PQueue({ concurrency: downloadConcurrency });
 const uploadQueue = new PQueue({ concurrency: uploadConcurrency });
 const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
@@ -32,6 +36,7 @@ const sessions = new Map();
 const listingBatches = new Map();
 const pendingListingCounts = new Map();
 const pendingDumpChannels = new Set();
+const pendingFileNextChats = new Set();
 const activeDownloads = new Map();
 const activeCodes = new Set();
 const autoRuns = new Map();
