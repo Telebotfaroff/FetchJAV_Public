@@ -311,9 +311,24 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     if (autoState) { autoJob.status = message; await refreshAutoDashboard(autoState); }
     else await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id, message);
   };
-  const state = { chatId: ctx.chat.id, cancelled: false, handle: null };
+  const state = { chatId: ctx.chat.id, cancelled: false, handle: null, stage: "queued" };
   activeDownloads.set(taskId, state);
 
+  // Bound every stage's waiting room so bulk jobs cannot fill Colab storage
+  // with completed segments or assembled files waiting for the next worker.
+  while (!state.cancelled && (
+    downloadQueue.size + downloadQueue.pending >= downloadQueue.concurrency * 2 ||
+    assemblyQueue.size + assemblyQueue.pending >= assemblyQueue.concurrency * 2 ||
+    uploadQueue.size + uploadQueue.pending >= uploadQueue.concurrency * 2
+  )) await sleep(1000);
+  if (state.cancelled) {
+    activeDownloads.delete(taskId);
+    if (identity.code) activeCodes.delete(identity.code);
+    await updateStatus("🛑 <b>FETCHJAV · CANCELLED</b>\n\nJob cancelled before entering the download queue.");
+    return;
+  }
+
+  state.stage = "download";
   downloadQueue.add(async () => {
     if (state.cancelled) throw new Error("Cancelled before download started");
     await updateStatus(
@@ -392,6 +407,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     const file = await handle.promise;
     return { ...file, startedAt, downloadSeconds: (Date.now() - startedAt) / 1000 };
   }).then(async downloaded => {
+    state.stage = "assembly";
     await updateStatus(
       "🧩 <b>FETCHJAV · WAITING FOR ASSEMBLY</b>\n\n📄 " + escapeHtml(session.result.title || "Video") +
       "\n📦 Segments downloaded successfully.\n\n⏳ Waiting for an assembly worker…");
@@ -422,6 +438,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         downloadSeconds: downloaded.downloadSeconds,
         assemblySeconds: (Date.now() - assemblyStartedAt) / 1000 };
     });
+    state.stage = "upload";
     await updateStatus(
       "✅ <b>DOWNLOAD & ASSEMBLY COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
       "\n📦 " + formatBytes(file.size) +
@@ -607,7 +624,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     });
   }).catch(async error => {
     await updateStatus(
-      "❌ <b>FETCHJAV · DOWNLOAD FAILED</b>\n\n<code>" +
+      "❌ <b>FETCHJAV · " + escapeHtml(String(state.stage || "PIPELINE").toUpperCase()) + " FAILED</b>\n\n<code>" +
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }).finally(() => {
     activeDownloads.delete(taskId);
