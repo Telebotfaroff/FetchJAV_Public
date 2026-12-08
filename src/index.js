@@ -149,7 +149,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
   sessions.delete(taskId);
   if (identity.code) activeCodes.add(identity.code);
   const autoJob = autoState ? { title: session.result.title || identity.code || "Video", status: "🟡 <b>QUEUED</b> · " + escapeHtml(identity.code || "Video") } : null;
-  if (autoState) { autoState.jobs.set(taskId, autoJob); await refreshAutoDashboard(autoState, true); }
+  if (autoState) { autoState.jobs.set(taskId, autoJob); await refreshAutoDashboard(autoState); }
   const status = autoState ? { message_id: autoState.messageId } : await ctx.reply(
     "🟡 <b>FETCHJAV · QUEUED</b>\\n\\n🌐 " + escapeHtml(new URL(session.url).hostname) +
     "\\n⏳ Waiting for a download worker…", { parse_mode: "HTML" }
@@ -403,7 +403,7 @@ async function runAuto(ctx, state) {
         if (!state.running || pageQueued >= AUTO_MAX_PER_PAGE) break;
         if (!video.url || !supportedUrl(video.url)) continue;
         const identity = identifyVideo(video.url);
-        if (activeCodes.has(identity.code)) { duplicates++; continue; }
+        if (activeCodes.has(identity.code)) { duplicates++; state.duplicates = duplicates; await refreshAutoDashboard(state); continue; }
         let previous;
         try { previous = await store.isUploaded(identity.code, video.url); }
         catch (error) {
