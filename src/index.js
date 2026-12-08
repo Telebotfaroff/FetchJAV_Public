@@ -711,7 +711,7 @@ bot.callbackQuery(/^settings:(home|workers|delivery|filenext|quality)$/, async c
   await ctx.answerCallbackQuery();
   await safeEdit(ctx, ctx.callbackQuery.message.message_id, render(), { reply_markup: keyboard() });
 });
-bot.callbackQuery(/^filenextworkers:(\\d+)$/, async ctx => {
+bot.callbackQuery(/^filenextworkers:(\d+)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const value = Number(ctx.callbackQuery.data.split(":")[1]);
   if (!Number.isInteger(value) || value < 1 || value > 8)
