@@ -150,24 +150,45 @@ export class FileNextClient {
       const urls = new Map((Array.isArray(started.parts) ? started.parts : [])
         .map(part => [Number(part.part_number), part.url]));
       const file = await open(filePath, "r");
-      try {
-        for (let partNumber = 1; partNumber <= partCount; partNumber++) {
+      const configuredWorkers = Number(process.env.FILENEXT_CHUNK_WORKERS || 4);
+      const chunkWorkers = Number.isFinite(configuredWorkers)
+        ? Math.max(1, Math.min(8, Math.floor(configuredWorkers)))
+        : 4;
+      let nextPart = 1;
+      let urlFetchQueue = Promise.resolve();
+      let workerError = null;
+
+      const ensurePartUrl = async partNumber => {
+        if (urls.has(partNumber)) return urls.get(partNumber);
+        const fetchTask = urlFetchQueue.then(async () => {
+          if (urls.has(partNumber)) return;
+          const wanted = [];
+          for (let n = partNumber; n < partNumber + 100 && n <= partCount; n++) wanted.push(n);
+          const refreshed = await this.getPartUrls(uploadId, key, wanted);
+          for (const [number, url] of refreshed) urls.set(number, url);
+        });
+        // Serialize URL-batch requests so parallel workers do not request overlapping batches.
+        urlFetchQueue = fetchTask.catch(() => {});
+        await fetchTask;
+        const signedUrl = urls.get(partNumber);
+        if (!signedUrl) throw new Error("FileNext did not provide a URL for part " + partNumber + ".");
+        return signedUrl;
+      };
+
+      const uploadWorker = async () => {
+        while (!workerError) {
+          const partNumber = nextPart++;
+          if (partNumber > partCount) return;
           const offset = (partNumber - 1) * partSize;
           const length = Math.min(partSize, size - offset);
           const chunk = Buffer.allocUnsafe(length);
           const { bytesRead } = await file.read(chunk, 0, length, offset);
           if (bytesRead !== length) throw new Error("Could not read complete FileNext part " + partNumber + ".");
 
+          let uploaded = false;
           for (let attempt = 0; attempt < 5; attempt++) {
             try {
-              if (!urls.has(partNumber)) {
-                const wanted = [];
-                for (let n = partNumber; n < partNumber + 100 && n <= partCount; n++) wanted.push(n);
-                const refreshed = await this.getPartUrls(uploadId, key, wanted);
-                for (const [number, url] of refreshed) urls.set(number, url);
-              }
-              const signedUrl = urls.get(partNumber);
-              if (!signedUrl) throw new Error("FileNext did not provide a URL for part " + partNumber + ".");
+              const signedUrl = await ensurePartUrl(partNumber);
               const response = await fetch(signedUrl, {
                 method: "PUT",
                 headers: { "Content-Length": String(length) },
@@ -183,6 +204,7 @@ export class FileNextClient {
               }
               sentBytes += length;
               report(false);
+              uploaded = true;
               break;
             } catch (error) {
               urls.delete(partNumber);
@@ -190,7 +212,16 @@ export class FileNextClient {
               await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)));
             }
           }
+          if (!uploaded) throw new Error("FileNext part " + partNumber + " was not uploaded.");
         }
+      };
+
+      try {
+        const results = await Promise.allSettled(
+          Array.from({ length: Math.min(chunkWorkers, partCount) }, () => uploadWorker())
+        );
+        const failed = results.find(result => result.status === "rejected");
+        if (failed) throw failed.reason;
       } finally {
         await file.close();
       }
