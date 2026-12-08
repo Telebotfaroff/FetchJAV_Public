@@ -129,10 +129,10 @@ async function inspectUrl(ctx, url) {
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }
 }
-async function downloadAndDeliver(ctx, taskId) {
+async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
   // Acknowledge Telegram's callback immediately. GitHub duplicate checks can
   // take several seconds; delaying this acknowledgement makes the button look dead.
-  await ctx.answerCallbackQuery({ text: "Checking upload history…" });
+  if (acknowledge) await ctx.answerCallbackQuery({ text: "Checking upload history…" });
   const session = sessions.get(taskId);
   if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id) {
     return ctx.reply("This download card expired. Send the video URL again.");
@@ -526,6 +526,8 @@ await bot.api.setMyCommands([
   { command: "help", description: "Show help" },
   { command: "status", description: "Queue status" },
   { command: "settings", description: "Configure download/upload workers" },
+  { command: "auto", description: "Start MissAV autopilot" },
+  { command: "stopauto", description: "Stop MissAV autopilot" },
   { command: "cancel", description: "Cancel active download" }
 ]);
 console.log("[FetchJAV] Authenticated as @" + me.username);
