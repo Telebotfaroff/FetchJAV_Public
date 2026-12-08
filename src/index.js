@@ -263,10 +263,10 @@ async function inspectListing(ctx, url) {
       if (checkedHistory === 1 || checkedHistory === videos.length || now - lastHistoryEdit >= 3500) {
         lastHistoryEdit = now;
         await safeEdit(ctx, status.message_id,
-          "🔎 <b>FETCHJAV · CHECKING UPLOAD HISTORY</b>\\n━━━━━━━━━━━━━━━━━━━━\\n" +
-          "📄 Listing pages scanned: <b>" + (result.pages_scanned || 1) + "</b>\\n" +
-          "🎬 Videos checked: <b>" + checkedHistory + " / " + videos.length + "</b>\\n" +
-          "🆕 New videos: <b>" + entries.length + "</b> · ♻️ Duplicates: <b>" + duplicates + "</b>\\n\\n" +
+          "🔎 <b>FETCHJAV · CHECKING UPLOAD HISTORY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+          "📄 Listing pages scanned: <b>" + (result.pages_scanned || 1) + "</b>\n" +
+          "🎬 Videos checked: <b>" + checkedHistory + " / " + videos.length + "</b>\n" +
+          "🆕 New videos: <b>" + entries.length + "</b> · ♻️ Duplicates: <b>" + duplicates + "</b>\n\n" +
           "<i>Comparing with your private upload history…</i>");
       }
     }
