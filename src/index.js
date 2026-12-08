@@ -461,6 +461,31 @@ bot.callbackQuery("dumpchannel:set", async ctx => {
   await ctx.answerCallbackQuery();
   await ctx.reply("📡 Send the dump channel ID (for example, <code>-1001234567890</code>) or send <code>off</code> to use the requesting chat.\n\nThe bot must be an administrator with permission to post.", { parse_mode: "HTML" });
 });
+bot.callbackQuery(/^destination:(telegram|filenext|both)$/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const mode = ctx.callbackQuery.data.split(":")[1];
+  if (mode !== "telegram" && !fileNext.isConfigured)
+    return ctx.answerCallbackQuery({ text: "Add a FileNext API key to the private database first.", show_alert: true });
+  uploadDestination = mode;
+  await ctx.answerCallbackQuery({ text: "Saving upload destination…" });
+  try {
+    await store.saveWorkerSettings({
+      download_workers: downloadQueue.concurrency,
+      upload_workers: uploadQueue.concurrency,
+      dump_channel: dumpChannel,
+      upload_destination: uploadDestination,
+      filenext_chat: fileNextChat,
+      updated_at: new Date().toISOString()
+    });
+    await safeEdit(ctx, ctx.callbackQuery.message.message_id, workerSettingsText(), { reply_markup: workerSettingsKeyboard() });
+  } catch (error) { await ctx.reply("Could not save upload destination: " + String(error.message).slice(0, 300)); }
+});
+bot.callbackQuery("filenextchat:set", async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  pendingFileNextChats.add(String(ctx.from.id));
+  await ctx.answerCallbackQuery();
+  await ctx.reply("💬 Send the Telegram chat ID for FileNext link cards, or send <code>off</code> to use the chat where you requested the download. For a channel, the bot must be an administrator with posting permission.", { parse_mode: "HTML" });
+});
 bot.command("settings", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(workerSettingsText(), {
@@ -689,6 +714,28 @@ bot.callbackQuery(/^download:/, async ctx => {
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
+  if (pendingFileNextChats.has(String(ctx.from.id))) {
+    pendingFileNextChats.delete(String(ctx.from.id));
+    const rawChat = ctx.message.text.trim();
+    if (/^off$/i.test(rawChat)) fileNextChat = "off";
+    else {
+      if (!/^-?\\d{5,}$/.test(rawChat)) return ctx.reply("Send a numeric Telegram chat ID, or send off.");
+      try {
+        const chat = await bot.api.getChat(rawChat);
+        if (chat.type === "channel" || chat.type === "supergroup") {
+          const me = await bot.api.getMe();
+          const member = await bot.api.getChatMember(chat.id, me.id);
+          if (!["administrator", "creator"].includes(member.status) || (chat.type === "channel" && member.status === "administrator" && member.can_post_messages === false))
+            return ctx.reply("The bot must be an administrator with permission to post in that chat.");
+        }
+        fileNextChat = String(chat.id);
+      } catch (error) { return ctx.reply("Could not verify that chat. Add the bot to it first.\\n" + String(error.message).slice(0, 300)); }
+    }
+    try {
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, updated_at: new Date().toISOString() });
+      return ctx.reply(workerSettingsText(), { parse_mode: "HTML", reply_markup: workerSettingsKeyboard() });
+    } catch (error) { return ctx.reply("Could not save FileNext chat: " + String(error.message).slice(0, 300)); }
+  }
   if (pendingDumpChannels.has(String(ctx.from.id))) {
     pendingDumpChannels.delete(String(ctx.from.id));
     const rawChannel = ctx.message.text.trim();
