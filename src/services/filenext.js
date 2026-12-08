@@ -24,6 +24,12 @@ export class FileNextClient {
     this.dailyUsage = new Map();
   }
 
+  setKeys(rawKeys) {
+    this.keys = [...new Set(String(rawKeys || "").split(/[,;\\r\\n]+/).map(value => value.trim()).filter(Boolean))];
+    this.nextKey = 0;
+    this.dailyUsage.clear();
+  }
+
   get isConfigured() { return this.keys.length > 0; }
   get keyCount() { return this.keys.length; }
 
