@@ -220,7 +220,7 @@ async function inspectListing(ctx, url) {
     const result = await runFetchJav("list", url, storage, event => {
       if (event.event !== "listing_progress") return;
       const now = Date.now();
-      if (event.stage !== "page_start" && now - lastScanEdit < 3500) return;
+      if (now - lastScanEdit < 3500) return;
       lastScanEdit = now;
       const phase = event.stage === "page_start" ? "FETCHING LISTING PAGE" : "PAGE RECEIVED";
       void safeEdit(ctx, status.message_id,
@@ -235,25 +235,38 @@ async function inspectListing(ctx, url) {
     const entries = [];
     let duplicates = 0;
     let checkedHistory = 0;
+    let lastHistoryEdit = 0;
     for (const video of videos) {
-      if (!video.url) continue;
-      const identity = identifyVideo(video.url);
-      if (identity.code && activeCodes.has(identity.code)) { duplicates++; continue; }
-      let previous;
-      try { previous = await store.isUploaded(identity.code, video.url); }
-      catch (error) { console.error("[FetchJAV] Listing duplicate check failed:", error.message); continue; }
-      if (previous) { duplicates++; continue; }
-      const id = randomUUID();
-      sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url: video.url,
-        result: { title: video.title || identity.code || "MissAV video", thumbnail: video.thumbnail || "", site: "MissAV" }, identity });
-      entries.push({ id, title: video.title || identity.code || "MissAV video", code: identity.code || "Video" });
       checkedHistory++;
-      if (checkedHistory % 5 === 0 || checkedHistory === videos.length) {
+      if (video.url) {
+        const identity = identifyVideo(video.url);
+        if (identity.code && activeCodes.has(identity.code)) {
+          duplicates++;
+        } else {
+          let previous;
+          try {
+            previous = await store.isUploaded(identity.code, video.url);
+          } catch (error) {
+            console.error("[FetchJAV] Listing duplicate check failed:", error.message);
+          }
+          if (previous) {
+            duplicates++;
+          } else {
+            const id = randomUUID();
+            sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url: video.url,
+              result: { title: video.title || identity.code || "MissAV video", thumbnail: video.thumbnail || "", site: "MissAV" }, identity });
+            entries.push({ id, title: video.title || identity.code || "MissAV video", code: identity.code || "Video" });
+          }
+        }
+      }
+      const now = Date.now();
+      if (checkedHistory === 1 || checkedHistory === videos.length || now - lastHistoryEdit >= 3500) {
+        lastHistoryEdit = now;
         await safeEdit(ctx, status.message_id,
-          "🔎 <b>FETCHJAV · CHECKING UPLOAD HISTORY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-          "📄 Listing pages scanned: <b>" + (result.pages_scanned || 1) + "</b>\n" +
-          "🎬 Videos checked: <b>" + checkedHistory + " / " + videos.length + "</b>\n" +
-          "🆕 New videos: <b>" + entries.length + "</b> · ♻️ Duplicates: <b>" + duplicates + "</b>\n\n" +
+          "🔎 <b>FETCHJAV · CHECKING UPLOAD HISTORY</b>\\n━━━━━━━━━━━━━━━━━━━━\\n" +
+          "📄 Listing pages scanned: <b>" + (result.pages_scanned || 1) + "</b>\\n" +
+          "🎬 Videos checked: <b>" + checkedHistory + " / " + videos.length + "</b>\\n" +
+          "🆕 New videos: <b>" + entries.length + "</b> · ♻️ Duplicates: <b>" + duplicates + "</b>\\n\\n" +
           "<i>Comparing with your private upload history…</i>");
       }
     }
