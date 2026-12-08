@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install Node.js dependencies
+        run: npm install --ignore-scripts
       - name: Check Node.js syntax
         run: |
           node --check src/index.js
@@ -26,6 +28,7 @@ jobs:
           node --check src/services/splitter.js
           node --check src/services/filenext.js
           node --check src/services/config.js
+          node --input-type=module -e "import('./src/services/filenext.js').then(({ FileNextClient }) => { if (!new FileNextClient('test-key').isConfigured) process.exit(1); })"
       - name: Check Python syntax
         run: |
           python -m py_compile worker/fetchjav_task.py worker/wzgram_uploader.py
