@@ -805,7 +805,7 @@ class M3U8Crawler:
                             print(f"\n片段 {idx} 遺失, 合成失敗!!!", flush=True)
                         return 0
                     with open(seg, 'rb') as f:
-                        shutil.copyfileobj(f, out, 1024 * 1024)
+                        shutil.copyfileobj(f, out, 8 * 1024 * 1024)
                     remaining -= 1
                     completed = n - remaining
                     phase_callback = getattr(self, '_phase_callback', None)
