@@ -176,7 +176,8 @@ export class FileNextClient {
       };
 
       const uploadWorker = async () => {
-        while (!workerError) {
+        try {
+          while (!workerError) {
           const partNumber = nextPart++;
           if (partNumber > partCount) return;
           const offset = (partNumber - 1) * partSize;
@@ -186,33 +187,51 @@ export class FileNextClient {
           if (bytesRead !== length) throw new Error("Could not read complete FileNext part " + partNumber + ".");
 
           let uploaded = false;
-          for (let attempt = 0; attempt < 5; attempt++) {
+          for (let attempt = 0; attempt < 8; attempt++) {
             try {
+              if (workerError) throw workerError;
               const signedUrl = await ensurePartUrl(partNumber);
-              const response = await fetch(signedUrl, {
+              const response = await request(signedUrl, {
                 method: "PUT",
                 headers: { "Content-Length": String(length) },
                 body: chunk,
-                signal: AbortSignal.timeout(600000)
+                headersTimeout: 180000,
+                bodyTimeout: 180000,
+                maxRedirections: 3
               });
-              if (!response.ok) {
-                const detail = (await response.text().catch(() => "")).slice(0, 300);
-                const error = new Error("FileNext part " + partNumber + " returned HTTP " + response.status +
+              if (response.statusCode < 200 || response.statusCode >= 300) {
+                const detail = (await response.body.text().catch(() => "")).slice(0, 300);
+                const error = new Error("FileNext part " + partNumber + " returned HTTP " + response.statusCode +
                   (detail ? ": " + detail : ""));
-                error.status = response.status;
+                error.status = response.statusCode;
                 throw error;
               }
+              await response.body.dump();
               sentBytes += length;
               report(false);
               uploaded = true;
               break;
             } catch (error) {
               urls.delete(partNumber);
-              if (attempt === 4) throw error;
-              await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)));
+              const status = Number(error?.status || error?.statusCode || 0);
+              const retryableStatus = !status || status === 408 || status === 409 ||
+                status === 425 || status === 429 || status >= 500 || status === 403 || status === 404;
+              if (!retryableStatus || attempt === 7) {
+                const causeCode = error?.cause?.code || error?.code;
+                const detail = causeCode ? " [" + causeCode + "]" : "";
+                error.message = "FileNext part " + partNumber + " failed after " + (attempt + 1) +
+                  " attempt(s): " + (error?.message || String(error)) + detail;
+                throw error;
+              }
+              const delay = Math.min(20000, 1500 * (2 ** attempt)) + Math.floor(Math.random() * 500);
+              await new Promise(resolve => setTimeout(resolve, delay));
             }
           }
           if (!uploaded) throw new Error("FileNext part " + partNumber + " was not uploaded.");
+          }
+        } catch (error) {
+          if (!workerError) workerError = error;
+          throw error;
         }
       };
 
