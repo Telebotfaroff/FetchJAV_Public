@@ -34,7 +34,7 @@ export function runFetchJav(mode, url, outputDir, onEvent = () => {}, options = 
         try {
           const event = JSON.parse(line);
           if (event.event === "progress" || event.event === "phase" ||
-              event.event === "size" || event.event === "listing_progress") onEvent(event);
+              event.event === "size" || event.event === "listing_progress" || event.event === "listing_page") onEvent(event);
           else if (event.event === "result") {
             settled = true;
             resolveTask(event);
