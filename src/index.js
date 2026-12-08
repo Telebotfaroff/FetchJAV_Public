@@ -91,7 +91,7 @@ function isMissAVListing(raw) {
     const u = new URL(raw.trim());
     if (u.hostname.toLowerCase() !== "missav.ws") return false;
     const parts = u.pathname.split("/").filter(Boolean);
-    if (parts[0] && /^dm\\d+$/i.test(parts[0])) parts.shift();
+    if (parts[0] && /^dm\d+$/i.test(parts[0])) parts.shift();
     if (parts[0] && /^(cn|en|ja|ko|ms|th|zh|tw|hk|vi|id|de|es|fr)$/i.test(parts[0])) parts.shift();
     return parts.length >= 2 && ["makers", "genres", "actresses"].includes(parts[0].toLowerCase());
   } catch { return false; }
@@ -106,12 +106,12 @@ async function safeEdit(ctx, messageId, text, extra = {}) {
   }
 }
 async function inspectListing(ctx, url) {
-  const status = await ctx.reply("🔎 <b>FETCHJAV · READING MISSAV LISTING</b>\\n\\nFetching videos from this page…", { parse_mode: "HTML" });
+  const status = await ctx.reply("🔎 <b>FETCHJAV · READING MISSAV LISTING</b>\n\nFetching videos from this page…", { parse_mode: "HTML" });
   try {
     const result = await runFetchJav("list", url, storage).promise;
     const videos = result.videos || [];
     if (!videos.length) {
-      return safeEdit(ctx, status.message_id, "📭 <b>NO VIDEOS FOUND</b>\\n\\nThis MissAV listing page returned no video cards. Try another page URL.");
+      return safeEdit(ctx, status.message_id, "📭 <b>NO VIDEOS FOUND</b>\n\nThis MissAV listing page returned no video cards. Try another page URL.");
     }
     const entries = [];
     for (const video of videos.slice(0, 20)) {
@@ -128,7 +128,7 @@ async function inspectListing(ctx, url) {
       entries.push({ id, title: video.title || identity.code || "MissAV video", code: identity.code || "Video" });
     }
     if (!entries.length) {
-      return safeEdit(ctx, status.message_id, "♻️ <b>ALL VIDEOS ALREADY PROCESSED</b>\\n\\nNo new videos were found on this listing page.");
+      return safeEdit(ctx, status.message_id, "♻️ <b>ALL VIDEOS ALREADY PROCESSED</b>\n\nNo new videos were found on this listing page.");
     }
     const keyboard = new InlineKeyboard();
     for (const entry of entries) keyboard.text("⬇️ " + entry.code.slice(0, 18), "download:" + entry.id).row();
@@ -137,14 +137,14 @@ async function inspectListing(ctx, url) {
     keyboard.text("🚀 Download all new (" + entries.length + ")", "listall:" + batchId);
     const lines = entries.map((entry, i) => (i + 1) + ". <b>" + escapeHtml(entry.title).slice(0, 110) + "</b>");
     await safeEdit(ctx, status.message_id,
-      "🎬 <b>MISSAV · LISTING FOUND</b>\\n" +
-      "━━━━━━━━━━━━━━━━━━━━\\n" +
-      "🌐 " + escapeHtml(new URL(url).pathname) + "\\n" +
-      "📦 New videos: <b>" + entries.length + "</b>\\n\\n" +
-      lines.join("\\n") + "\\n\\nChoose an individual video or queue all new videos.",
+      "🎬 <b>MISSAV · LISTING FOUND</b>\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n" +
+      "🌐 " + escapeHtml(new URL(url).pathname) + "\n" +
+      "📦 New videos: <b>" + entries.length + "</b>\n\n" +
+      lines.join("\n") + "\n\nChoose an individual video or queue all new videos.",
       { reply_markup: keyboard });
   } catch (error) {
-    await safeEdit(ctx, status.message_id, "❌ <b>MISSAV LISTING FAILED</b>\\n\\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
+    await safeEdit(ctx, status.message_id, "❌ <b>MISSAV LISTING FAILED</b>\n\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
   }
 }
 async function inspectUrl(ctx, url) {
