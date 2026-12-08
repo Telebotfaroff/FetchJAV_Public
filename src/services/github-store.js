@@ -75,6 +75,7 @@ export class GitHubStore {
       download_workers: clampWorker(settings?.download_workers, 2),
       upload_workers: clampWorker(settings?.upload_workers, 2),
       segment_workers: clampSegmentWorkers(settings?.segment_workers, 4),
+      filenext_chunk_workers: clampFileNextWorkers(settings?.filenext_chunk_workers, 6),
       default_quality: ["highest", "1080", "720", "480", "360"].includes(String(settings?.default_quality || "highest"))
         ? String(settings?.default_quality || "highest") : "highest",
       dump_channel: settings?.dump_channel ?? null,
@@ -83,17 +84,20 @@ export class GitHubStore {
     };
   }
   async saveWorkerSettings(settings) {
+    const existing = await this.readJson("fetchjav/settings.json", {});
+    const merged = { ...(existing || {}), ...settings };
     const normalized = {
       schema_version: 1,
       download_workers: clampWorker(settings.download_workers, 2),
       upload_workers: clampWorker(settings.upload_workers, 2),
-      segment_workers: clampSegmentWorkers(settings.segment_workers, 4),
-      default_quality: ["highest", "1080", "720", "480", "360"].includes(String(settings.default_quality || "highest"))
-        ? String(settings.default_quality || "highest") : "highest",
-      dump_channel: settings.dump_channel ?? null,
-      upload_destination: ["telegram", "filenext", "both"].includes(settings.upload_destination) ? settings.upload_destination : "telegram",
-      filenext_chat: settings.filenext_chat ?? null,
-      updated_at: settings.updated_at || new Date().toISOString()
+      segment_workers: clampSegmentWorkers(merged.segment_workers, 4),
+      filenext_chunk_workers: clampFileNextWorkers(merged.filenext_chunk_workers, 6),
+      default_quality: ["highest", "1080", "720", "480", "360"].includes(String(merged.default_quality || "highest"))
+        ? String(merged.default_quality || "highest") : "highest",
+      dump_channel: merged.dump_channel ?? null,
+      upload_destination: ["telegram", "filenext", "both"].includes(merged.upload_destination) ? merged.upload_destination : "telegram",
+      filenext_chat: merged.filenext_chat ?? null,
+      updated_at: merged.updated_at || new Date().toISOString()
     };
     return this.writeJson("fetchjav/settings.json", normalized, "FetchJAV: update worker settings");
   }
@@ -146,4 +150,8 @@ function clampWorker(value, fallback) {
 function clampSegmentWorkers(value, fallback) {
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) ? Math.max(1, Math.min(16, n)) : fallback;
+}
+function clampFileNextWorkers(value, fallback) {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) ? Math.max(1, Math.min(8, n)) : fallback;
 }
