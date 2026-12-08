@@ -407,9 +407,28 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
               "📄 <b>" + escapeHtml(file.title) + "</b>\n" +
               "📦 " + formatBytes(part.size) + (parts.length > 1 ? " · Part " + (partIndex + 1) + "/" + parts.length : "") + "\n\n" +
               "⏳ Uploading to FileNext…");
+            let lastFileNextProgressAt = Date.now();
+            const fileNextStartedAt = Date.now();
             const result = await fileNext.uploadFile(part.path, {
               fileName: partName,
-              mimeType: "video/mp4"
+              mimeType: "video/mp4",
+              onProgress: ({ sent, total }) => {
+                const now = Date.now();
+                if (sent < total && now - lastFileNextProgressAt < 4000) return;
+                lastFileNextProgressAt = now;
+                if (sent >= total) return;
+                const elapsed = Math.max(0.5, (now - fileNextStartedAt) / 1000);
+                const speed = sent / elapsed;
+                const eta = speed > 0 ? (total - sent) / speed : 0;
+                void updateStatus(
+                  "☁️ <b>FETCHJAV</b>  <code>FILENEXT UPLOAD</code>\\n" +
+                  "━━━━━━━━━━━━━━━━━━━━\\n" +
+                  "📄 <b>" + escapeHtml(file.title) + "</b>\\n" +
+                  "📦 <code>" + formatBytes(sent) + " / " + formatBytes(total) + "</code>\\n" +
+                  "📊 <code>" + progressBar(sent, total) + "</code>\\n" +
+                  "⚡ <b>" + formatBytes(speed) + "/s</b> · ETA <b>" + formatDuration(eta) + "</b>"
+                ).catch(() => {});
+              }
             });
             fileNextResults.push(result);
           }
