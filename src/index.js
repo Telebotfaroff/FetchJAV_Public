@@ -231,11 +231,19 @@ async function refreshBulkDashboard(state, force = false) {
     return "• <b>" + escapeHtml(job.title).slice(0, 75) + "</b>\n  " + label + pct;
   });
   const total = jobs.length;
+  const finished = completed + failed + skipped;
+  const recent = jobs.filter(job => ["complete", "failed", "skipped"].includes(job.stage)).slice(-4).reverse();
+  const recentLines = recent.map(job =>
+    (job.stage === "complete" ? "✅ " : job.stage === "failed" ? "❌ " : "♻️ ") +
+    "<b>" + escapeHtml(job.title).slice(0, 65) + "</b> · " +
+    (job.stage === "complete" ? "Done" : job.stage === "failed" ? "Failed" : "Skipped"));
   const body = "🚀 <b>FETCHJAV · BULK CONTROL</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-    "📦 Jobs: <b>" + total + "</b> · 🎉 Done: <b>" + completed + "</b> · ❌ Failed: <b>" + failed + "</b> · ♻️ Skipped: <b>" + skipped + "</b>\n" +
+    "📦 Jobs: <b>" + total + "</b> · 📈 Finished: <b>" + finished + "/" + total + "</b>\n" +
+    "🎉 Done: <b>" + completed + "</b> · ❌ Failed: <b>" + failed + "</b> · ♻️ Skipped: <b>" + skipped + "</b>\n" +
     "⬇️ Download: <b>" + count("download") + "</b> · 🧩 Assembly: <b>" + count("assembly") + "</b> · ⬆️ Upload: <b>" + count("upload") + "</b> · ⏳ Queued: <b>" + count("queued") + "</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     (lines.length ? lines.join("\n") : "<i>All selected jobs have finished.</i>") +
     (active.length > lines.length ? "\n…and " + (active.length - lines.length) + " more active/queued jobs" : "") +
+    (recentLines.length ? "\n\n<b>Recent results</b>\n" + recentLines.join("\n") : "") +
     "\n\n<i>One live dashboard · updates at most once every 4 seconds</i>";
   try {
     await state.api.editMessageText(state.chatId, state.messageId, body, { parse_mode: "HTML" });
