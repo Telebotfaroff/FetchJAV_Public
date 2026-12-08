@@ -106,6 +106,8 @@ def main():
 
         site._progress_callback = lambda current, total, speed: emit(
             "progress", current=current, total=total, speed=int(speed or 0))
+        site._phase_callback = lambda phase, current, total: emit(
+            "phase", phase=phase, current=current, total=total)
         site._max_workers = workers
         ok = site.start_download()
         if not ok:
