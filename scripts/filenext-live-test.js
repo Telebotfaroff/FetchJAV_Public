@@ -61,11 +61,11 @@ const summary = [
   result ? `- Uploaded size: ${(Number(result.size || 0) / 1024 / 1024).toFixed(2)} MiB` : "",
   result ? `- File ID: ${result.file_id}` : "",
   result ? `- Share URL: ${result.share_url}` : "",
-  failure ? `- Error: ${String(failure.message || failure).replace(/[\\r\\n]+/g, " ").slice(0, 1200)}` : ""
-].filter(Boolean).join("\\n");
+  failure ? `- Error: ${String(failure.message || failure).replace(/[\\r\n]+/g, " ").slice(0, 1200)}` : ""
+].filter(Boolean).join("\n");
 console.log(summary);
 if (process.env.GITHUB_STEP_SUMMARY) {
   const { appendFile } = await import("node:fs/promises");
-  await appendFile(process.env.GITHUB_STEP_SUMMARY, summary + "\\n");
+  await appendFile(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
 }
 if (failure) process.exitCode = 1;
