@@ -101,8 +101,17 @@ def main():
         title = site.target_name() or "FetchJAV video"
         thumbnail = site.download_image()
         if mode == "inspect":
+            # Playlist probing is lightweight compared with downloading media.
+            # Estimation failure must not break ordinary link inspection.
+            try:
+                site._create_m3u8()
+            except Exception as exc:
+                print(f"[FetchJAV] Size estimate unavailable: {exc}", file=sys.stderr, flush=True)
             emit("result", title=title, thumbnail=thumbnail or "",
-                 source=url, site=site.__class__.__name__)
+                 source=url, site=site.__class__.__name__,
+                 estimated_size=site._estimated_size_bytes,
+                 size_confidence=site._size_confidence,
+                 size_method=site._size_method)
             return
         if mode != "download":
             raise RuntimeError("Unknown task mode")
@@ -111,6 +120,8 @@ def main():
             "progress", current=current, total=total, speed=int(speed or 0))
         site._phase_callback = lambda phase, current, total: emit(
             "phase", phase=phase, current=current, total=total)
+        site._size_callback = lambda size, confidence, method: emit(
+            "size", estimated_size=size, confidence=confidence, method=method)
         site._max_workers = workers
         ok = site.start_download()
         if not ok:
@@ -121,7 +132,9 @@ def main():
         metadata = probe(video_path)
         emit("result", title=title, path=video_path,
              thumbnail=thumbnail or "", size=os.path.getsize(video_path),
-             **metadata)
+             estimated_size=site._estimated_size_bytes,
+             size_confidence=site._size_confidence,
+             size_method=site._size_method, **metadata)
 
 
 if __name__ == "__main__":
