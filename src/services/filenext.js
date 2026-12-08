@@ -19,10 +19,10 @@ export class FileNextError extends Error {
 export class FileNextClient {
   constructor(rawKeys = process.env.FILENEXT_API_KEYS || process.env.FILENEXT_API_KEY || "") {
     this.apiBase = process.env.FILENEXT_API_BASE || "https://openfile.one/api/v1";
-    this.keys = [...new Set(String(rawKeys).split(/[\n,;]+/).map(value => value.trim()).filter(Boolean))];
+    this.apiBase = process.env.FILENEXT_API_BASE || "https://openfile.one/api/v1";
+    this.keys = [...new Set(String(rawKeys).split(/[,;\r\n]+/).map(value => value.trim()).filter(Boolean))];
     this.nextKey = 0;
     this.dailyUsage = new Map();
-    this.minuteUsage = new Map();
   }
 
   get isConfigured() { return this.keys.length > 0; }
