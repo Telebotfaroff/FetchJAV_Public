@@ -767,14 +767,23 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
   });
 }
 
+function mainMenuText() {
+  const destination = ({ telegram: "Telegram", filenext: "FileNext", both: "Telegram + FileNext" }[uploadDestination] || "Telegram");
+  return "🎬 <b>FETCHJAV</b>  <code>MEDIA CONTROL</code>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "🟢 <b>BOT ONLINE</b>\n🌐 Sources  ·  JableTV / MissAV\n🎯 Delivery  ·  " + destination + "\n\n" +
+    "Send a supported video URL or MissAV listing URL to inspect it.\n\n" +
+    "<i>Choose a control below to manage downloads and settings.</i>";
+}
+function mainMenuKeyboard() {
+  return new InlineKeyboard()
+    .text("📊 Live status", "panel:status")
+    .text("⚙️ Settings", "settings:home").row()
+    .text("🤖 Auto mode", "panel:auto")
+    .text("❔ Help", "panel:help");
+}
 bot.command("start", async ctx => {
   if (!allowed(ctx)) return ctx.reply("Access denied.");
-  await ctx.reply(
-    "🎬 <b>FETCHJAV</b>\n\nSend a JableTV or MissAV video URL. I'll inspect it, show its thumbnail and let you choose when to download.\n\n" +
-    "Supported sources: JableTV · MissAV\n" +
-    "🎯 Destination: " + ({ telegram: "Telegram", filenext: "FileNext", both: "Telegram + FileNext" }[uploadDestination] || "Telegram") + "\n\n/help for commands.",
-    { parse_mode: "HTML" }
-  );
+  await ctx.reply(mainMenuText(), { parse_mode: "HTML", reply_markup: mainMenuKeyboard() });
 });
 bot.command("help", async ctx => {
   if (!allowed(ctx)) return;
@@ -785,55 +794,32 @@ bot.command("help", async ctx => {
 });
 function settingsHomeText() {
   const destination = { telegram: "Telegram only", filenext: "FileNext only", both: "Telegram + FileNext" }[uploadDestination] || "Telegram only";
-  return "⚙️ <b>FETCHJAV SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-    "📤 <b>Delivery</b>\n" +
-    "Destination: <b>" + destination + "</b>\n" +
-    "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · 🧩 Assembly: <b>" + assemblyQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\n" +
-    "🧩 <b>Segments per video:</b> " + segmentWorkers + "/16\n" +
-    "🎞 <b>Default quality:</b> " + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n\n" +
-    "📡 <b>Telegram</b>\n" +
-    "Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\n\n" +
-    "☁️ <b>FileNext</b>\n" +
-    "API keys: <b>" + fileNext.keyCount + "</b> · Link chat: <code>" +
-    escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Current chat") + "</code>\n\n" +
-    "Choose a section below to change its settings.";
+  return "⚙️ <b>FETCHJAV CONTROL PANEL</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "📡 <b>DELIVERY</b>  · " + destination + "\n" +
+    "🎞 <b>QUALITY</b>  · " + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n" +
+    "⚡ <b>PIPELINE</b>\n" +
+    "  ⬇️ Download  <b>" + downloadQueue.concurrency + "/3</b>\n" +
+    "  🧩 Assembly  <b>" + assemblyQueue.concurrency + "/3</b>\n" +
+    "  ⬆️ Upload  <b>" + uploadQueue.concurrency + "/3</b>\n" +
+    "  🧵 Segments/video  <b>" + segmentWorkers + "/16</b>\n\n" +
+    "Choose a panel to configure. Changes are saved to your private database.";
 }
 function settingsHomeKeyboard() {
   return new InlineKeyboard()
-    .text("⚙️ Workers", "settings:workers")
+    .text("⚡ Performance", "settings:workers")
     .text("📤 Delivery", "settings:delivery").row()
-    .text("🎞 Default quality", "settings:quality")
-    .text("☁️ FileNext", "settings:filenext");
-}
-function qualitySettingsText() {
-  return "🎞 <b>DEFAULT VIDEO QUALITY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-    "Current default: <b>" + escapeHtml(defaultQualityLabel(defaultQuality)) + "</b>\n\n" +
-    "This quality is used automatically by /auto and is marked in the per-video quality picker. " +
-    "You can still choose a different quality for an individual video.";
-}
-function qualitySettingsKeyboard() {
-  const choices = [
-    ["highest", "Best available"],
-    ["1080", "1080p"],
-    ["720", "720p"],
-    ["480", "480p"],
-    ["360", "360p"]
-  ];
-  const keyboard = new InlineKeyboard();
-  choices.forEach(([value, label], index) => {
-    keyboard.text((defaultQuality === value ? "✓ " : "") + label, "defaultquality:" + value);
-    if (index % 2 === 1) keyboard.row();
-  });
-  if (choices.length % 2) keyboard.row();
-  return keyboard.text("‹ Back to settings", "settings:home");
+    .text("🎞 Quality", "settings:quality")
+    .text("☁️ FileNext", "settings:filenext").row()
+    .text("📊 Live status", "panel:status")
+    .text("⌂ Main menu", "panel:home");
 }
 function workerSettingsText() {
-  return "⚙️ <b>WORKER SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-    "⬇️ Download workers: <b>" + downloadQueue.concurrency + "/3</b>\n" +
-    "🧩 Assembly workers: <b>" + assemblyQueue.concurrency + "/3</b>\n" +
-    "⬆️ Upload workers: <b>" + uploadQueue.concurrency + "/3</b>\n" +
-    "🧵 Segment workers per video: <b>" + segmentWorkers + "/16</b>\n\n" +
-    "<i>Each stage has its own queue. Completed downloads move to assembly, then to upload automatically.</i>";
+  return "⚡ <b>PERFORMANCE & WORKERS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "⬇️ <b>Download pool</b>  · " + downloadQueue.concurrency + " / 3\n" +
+    "🧩 <b>Assembly pool</b>  · " + assemblyQueue.concurrency + " / 3\n" +
+    "⬆️ <b>Upload pool</b>  · " + uploadQueue.concurrency + " / 3\n" +
+    "🧵 <b>Segments per video</b>  · " + segmentWorkers + " / 16\n\n" +
+    "<i>Adjust each pipeline stage independently. More workers increase parallelism and resource usage.</i>";
 }
 function workerSettingsKeyboard() {
   return new InlineKeyboard()
@@ -845,13 +831,14 @@ function workerSettingsKeyboard() {
     .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1)).row()
     .text("🧵 Segments −", "workers:segments:" + Math.max(1, segmentWorkers - 1))
     .text("＋", "workers:segments:" + Math.min(16, segmentWorkers + 1)).row()
-    .text("‹ Back to settings", "settings:home");
+    .text("‹ Settings", "settings:home").text("⌂ Main", "panel:home");
 }
 function deliverySettingsText() {
-  return "📤 <b>DELIVERY SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-    "Selected destination: <b>" + ({ telegram: "Telegram only", filenext: "FileNext only", both: "Telegram + FileNext" }[uploadDestination] || "Telegram only") + "</b>\n\n" +
-    "📡 Telegram dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\n\n" +
-    "Choose where completed videos should be delivered.";
+  return "📤 <b>DELIVERY ROUTING</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "🎯 <b>Destination</b>\n" +
+    "  " + ({ telegram: "📨 Telegram only", filenext: "☁️ FileNext only", both: "🔁 Telegram + FileNext" }[uploadDestination] || "Telegram only") + "\n\n" +
+    "📡 <b>Telegram dump chat</b>\n<code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Requesting chat (fallback)") + "</code>\n\n" +
+    "<i>Choose one destination. The dump chat is used for Telegram video delivery.</i>";
 }
 function deliverySettingsKeyboard() {
   return new InlineKeyboard()
@@ -859,14 +846,14 @@ function deliverySettingsKeyboard() {
     .text(uploadDestination === "filenext" ? "✓ FileNext" : "FileNext", "destination:filenext")
     .text(uploadDestination === "both" ? "✓ Both" : "Both", "destination:both").row()
     .text("📡 Configure dump channel", "dumpchannel:set").row()
-    .text("‹ Back to settings", "settings:home");
+    .text("‹ Settings", "settings:home").text("⌂ Main", "panel:home");
 }
 function fileNextSettingsText() {
-  return "☁️ <b>FILENEXT SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-    "🔑 Configured API keys: <b>" + fileNext.keyCount + "</b>\n" +
-    "⚡ Chunk workers: <b>" + fileNextChunkWorkers + "/8</b>\n" +
-    "💬 Link-card chat: <code>" + escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Current chat") + "</code>\n\n" +
-    "Higher values upload more parts in parallel. Start with 6; 8 may not always be faster.";
+  return "☁️ <b>FILENEXT DELIVERY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "🔐 <b>API keys configured</b>  · " + fileNext.keyCount + "\n" +
+    "⚡ <b>Parallel chunk workers</b>  · " + fileNextChunkWorkers + " / 8\n" +
+    "💬 <b>Link-card destination</b>\n<code>" + escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Requesting chat (fallback)") + "</code>\n\n" +
+    "<i>Chunk workers control parallel FileNext transfer parts. A higher value is not always faster.</i>";
 }
 function fileNextSettingsKeyboard() {
   return new InlineKeyboard()
@@ -874,7 +861,7 @@ function fileNextSettingsKeyboard() {
     .text("⚡ Chunk workers −", "filenextworkers:" + Math.max(1, fileNextChunkWorkers - 1))
     .text("＋", "filenextworkers:" + Math.min(8, fileNextChunkWorkers + 1)).row()
     .text("💬 Set link-card chat", "filenextchat:set").row()
-    .text("‹ Back to settings", "settings:home");
+    .text("‹ Settings", "settings:home").text("⌂ Main", "panel:home");
 }
 bot.callbackQuery(/^settings:(home|workers|delivery|filenext|quality)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
@@ -972,6 +959,53 @@ bot.callbackQuery("filenextchat:set", async ctx => {
 bot.command("settings", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(settingsHomeText(), { parse_mode: "HTML", reply_markup: settingsHomeKeyboard() });
+});
+function liveStatusText() {
+  const autoRunning = [...autoRuns.values()].some(run => run.running);
+  return "📊 <b>FETCHJAV · SYSTEM STATUS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    (autoRunning ? "🤖 Auto mode  ·  🟢 Running" : "🤖 Auto mode  ·  ⚪ Stopped") + "\n" +
+    "📥 Active jobs  ·  <b>" + activeDownloads.size + "</b>\n\n" +
+    "⬇️ <b>Download</b>  ·  " + downloadQueue.pending + "/" + downloadQueue.concurrency + " active  ·  " + downloadQueue.size + " waiting\n" +
+    "🧩 <b>Assembly</b>  ·  " + assemblyQueue.pending + "/" + assemblyQueue.concurrency + " active  ·  " + assemblyQueue.size + " waiting\n" +
+    "⬆️ <b>Upload</b>  ·  " + uploadQueue.pending + "/" + uploadQueue.concurrency + " active  ·  " + uploadQueue.size + " waiting\n\n" +
+    "🎞 Quality  ·  <b>" + escapeHtml(defaultQualityLabel(defaultQuality)) + "</b>\n" +
+    "🎯 Delivery  ·  <b>" + escapeHtml(({ telegram: "Telegram", filenext: "FileNext", both: "Telegram + FileNext" }[uploadDestination] || "Telegram")) + "</b>";
+}
+function liveStatusKeyboard() {
+  return new InlineKeyboard().text("↻ Refresh", "panel:status")
+    .text("⚙️ Settings", "settings:home").row()
+    .text("⌂ Main menu", "panel:home");
+}
+bot.callbackQuery(/^panel:(home|status|help|auto)$/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const page = ctx.callbackQuery.data.split(":")[1];
+  await ctx.answerCallbackQuery();
+  if (page === "auto") {
+    const existing = autoRuns.get(String(ctx.chat.id));
+    if (existing?.running) {
+      await ctx.api.sendMessage(ctx.chat.id, "🤖 <b>Autopilot is already running.</b>\nUse /auto status or /stopauto.", { parse_mode: "HTML" });
+      return;
+    }
+    const state = { running: true };
+    autoRuns.set(String(ctx.chat.id), state);
+    runAuto(ctx, state).catch(error => {
+      console.error("[FetchJAV][AUTO] Fatal autopilot error:", error);
+      state.running = false;
+      autoRuns.delete(String(ctx.chat.id));
+      ctx.api.sendMessage(ctx.chat.id, "❌ Autopilot stopped: " + escapeHtml(String(error.message || error).slice(0, 400)), { parse_mode: "HTML" }).catch(() => {});
+    });
+    return;
+  }
+  const view = page === "home" ? [mainMenuText(), mainMenuKeyboard()] :
+    page === "status" ? [liveStatusText(), liveStatusKeyboard()] :
+    ["❔ <b>FETCHJAV HELP</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+      "• Send a JableTV or MissAV video URL to inspect it\n" +
+      "• Send a MissAV listing URL to scan and bulk-select videos\n" +
+      "• Use Auto mode to discover new MissAV videos automatically\n" +
+      "• Configure pipeline workers and delivery in Settings\n\n" +
+      "<b>Commands</b>\n/start · /status · /settings · /auto · /stopauto · /cancel",
+      new InlineKeyboard().text("⚙️ Settings", "settings:home").text("⌂ Main menu", "panel:home")];
+  await safeEdit(ctx, ctx.callbackQuery.message.message_id, view[0], { reply_markup: view[1] });
 });
 function autoDashboardText(state) {
   const jobs = [...state.jobs.values()];
@@ -1111,19 +1145,9 @@ bot.command("stopauto", async ctx => {
 
 bot.command("status", async ctx => {
   if (!allowed(ctx)) return;
-  await ctx.reply(
-    "📊 <b>FETCHJAV STATUS</b>\n\n⬇️ Downloads: <b>" + downloadQueue.pending +
-    "/" + downloadQueue.concurrency + "</b> active · " + downloadQueue.size + " queued" +
-    "\n🧩 Assembly: <b>" + assemblyQueue.pending +
-    "/" + assemblyQueue.concurrency + "</b> active · " + assemblyQueue.size + " queued" +
-    "\n⬆️ Uploads: <b>" + uploadQueue.pending +
-    "/" + uploadQueue.concurrency + "</b> active · " + uploadQueue.size + " queued" +
-    "\n🧩 Segment workers per video: <b>" + segmentWorkers + "</b>" +
-    "\n🎯 Destination: <b>" + ({ telegram: "Telegram", filenext: "FileNext", both: "Both" }[uploadDestination] || "Telegram") + "</b>" +
-    "\n\nUse /settings to configure workers and destinations.",
-    { parse_mode: "HTML" }
-  );
+  await ctx.reply(liveStatusText(), { parse_mode: "HTML", reply_markup: liveStatusKeyboard() });
 });
+
 bot.callbackQuery(/^defaultquality:(highest|1080|720|480|360)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const value = ctx.callbackQuery.data.split(":")[1];
