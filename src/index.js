@@ -31,6 +31,8 @@ const defaultQualityLabel = value => value === "highest" ? "Best available" : va
 const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 3, 2);
 const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 3, 2);
 let segmentWorkers = clamp(savedWorkerSettings.segment_workers ?? process.env.MAX_WORKERS_PER_VIDEO, 1, 16, 4);
+let fileNextChunkWorkers = clamp(savedWorkerSettings.filenext_chunk_workers ?? process.env.FILENEXT_CHUNK_WORKERS, 1, 8, 6);
+process.env.FILENEXT_CHUNK_WORKERS = String(fileNextChunkWorkers);
 let dumpChannel = savedWorkerSettings.dump_channel ?? process.env.UPLOAD_CHAT_ID ?? "";
 let uploadDestination = savedWorkerSettings.upload_destination ?? "telegram";
 let fileNextChat = savedWorkerSettings.filenext_chat ?? "off";
@@ -683,12 +685,15 @@ function deliverySettingsKeyboard() {
 function fileNextSettingsText() {
   return "☁️ <b>FILENEXT SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "🔑 Configured API keys: <b>" + fileNext.keyCount + "</b>\n" +
+    "⚡ Chunk workers: <b>" + fileNextChunkWorkers + "/8</b>\n" +
     "💬 Link-card chat: <code>" + escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Current chat") + "</code>\n\n" +
-    "FileNext receives the original video as one upload. Telegram splitting is independent.";
+    "Higher values upload more parts in parallel. Start with 6; 8 may not always be faster.";
 }
 function fileNextSettingsKeyboard() {
   return new InlineKeyboard()
     .text("🔑 Set API keys", "filenextkeys:set").row()
+    .text("⚡ Chunk workers −", "filenextworkers:" + Math.max(1, fileNextChunkWorkers - 1))
+    .text("＋", "filenextworkers:" + Math.min(8, fileNextChunkWorkers + 1)).row()
     .text("💬 Set link-card chat", "filenextchat:set").row()
     .text("‹ Back to settings", "settings:home");
 }
@@ -705,6 +710,38 @@ bot.callbackQuery(/^settings:(home|workers|delivery|filenext|quality)$/, async c
   const [render, keyboard] = views[page];
   await ctx.answerCallbackQuery();
   await safeEdit(ctx, ctx.callbackQuery.message.message_id, render(), { reply_markup: keyboard() });
+});
+bot.callbackQuery(/^filenextworkers:(\\d+)$/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const value = Number(ctx.callbackQuery.data.split(":")[1]);
+  if (!Number.isInteger(value) || value < 1 || value > 8)
+    return ctx.answerCallbackQuery({ text: "Choose between 1 and 8 workers.", show_alert: true });
+  const previous = fileNextChunkWorkers;
+  fileNextChunkWorkers = value;
+  process.env.FILENEXT_CHUNK_WORKERS = String(value);
+  await ctx.answerCallbackQuery({ text: "Saving FileNext speed setting…" });
+  try {
+    await store.saveWorkerSettings({
+      download_workers: downloadQueue.concurrency,
+      upload_workers: uploadQueue.concurrency,
+      segment_workers: segmentWorkers,
+      filenext_chunk_workers: fileNextChunkWorkers,
+      dump_channel: dumpChannel,
+      upload_destination: uploadDestination,
+      filenext_chat: fileNextChat,
+      default_quality: defaultQuality,
+      updated_at: new Date().toISOString()
+    });
+    await safeEdit(ctx, ctx.callbackQuery.message.message_id, fileNextSettingsText(), {
+      reply_markup: fileNextSettingsKeyboard()
+    });
+    console.log("[FetchJAV] FileNext chunk workers saved: " + value);
+  } catch (error) {
+    fileNextChunkWorkers = previous;
+    process.env.FILENEXT_CHUNK_WORKERS = String(previous);
+    console.error("[FetchJAV] Could not persist FileNext chunk workers:", error);
+    await ctx.reply("⚠️ Could not save FileNext chunk workers: " + String(error.message).slice(0, 300));
+  }
 });
 bot.callbackQuery("dumpchannel:set", async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
