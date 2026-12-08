@@ -824,7 +824,7 @@ bot.command("cancel", async ctx => {
 });
 bot.callbackQuery(/^listingpage:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  const match = ctx.callbackQuery.data.match(/^listingpage:([^:]+):(\\d+)$/);
+  const match = ctx.callbackQuery.data.match(/^listingpage:([^:]+):(\d+)$/);
   const batchId = match[1], batch = listingBatches.get(match[1]);
   if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
     return ctx.answerCallbackQuery({ text: "This listing selection expired." });
@@ -837,7 +837,7 @@ bot.callbackQuery(/^listingpage:/, async ctx => {
 bot.callbackQuery("listingnoop", ctx => ctx.answerCallbackQuery());
 bot.callbackQuery(/^listcount:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  const match = ctx.callbackQuery.data.match(/^listcount:([^:]+):(\\d+)$/);
+  const match = ctx.callbackQuery.data.match(/^listcount:([^:]+):(\d+)$/);
   await ctx.answerCallbackQuery({ text: "Queueing selected quantity…" });
   await queueListingCount(ctx, match[1], match[2]);
 });
@@ -887,7 +887,7 @@ bot.on("message:text", async ctx => {
     const rawChat = ctx.message.text.trim();
     if (/^off$/i.test(rawChat)) fileNextChat = "off";
     else {
-      if (!/^-?\\d{5,}$/.test(rawChat)) return ctx.reply("Send a numeric Telegram chat ID, or send off.");
+      if (!/^-?\d{5,}$/.test(rawChat)) return ctx.reply("Send a numeric Telegram chat ID, or send off.");
       try {
         const chat = await bot.api.getChat(rawChat);
         if (chat.type === "channel" || chat.type === "supergroup") {
@@ -930,7 +930,7 @@ bot.on("message:text", async ctx => {
     pendingListingCounts.delete(String(ctx.from.id));
     const batch = listingBatches.get(pendingBatchId);
     const raw = ctx.message.text.trim();
-    if (!/^\\d+$/.test(raw)) return ctx.reply("Please send a whole number, such as 20.");
+    if (!/^\d+$/.test(raw)) return ctx.reply("Please send a whole number, such as 20.");
     if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
       return ctx.reply("That listing selection expired. Send the listing URL again.");
     const count = Number(raw);
