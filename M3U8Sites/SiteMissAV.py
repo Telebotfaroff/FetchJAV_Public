@@ -238,13 +238,13 @@ class MissAVBrowser:
         return cats
 
     @classmethod
-    def fetch_page(cls, url):
+    def fetch_page(cls, url, timeout=15):
         def _validate(resp):
             if getattr(resp, 'status_code', 0) != 200:
                 return False
             s = BeautifulSoup(resp.content, 'html.parser')
             return bool(s.select('div.thumbnail') or s.select('div.group, article.video-item, div[class*="grid"] > div'))
-        resp, host, reason = fetch_with_mirrors(cls._get_scraper(), url, 'missav', _validate)
+        resp, host, reason = fetch_with_mirrors(cls._get_scraper(), url, 'missav', _validate, timeout=timeout)
         if reason != 'ok':
             if reason == 'blocked':
                 raise MirrorsBlockedError(url)
@@ -278,8 +278,13 @@ class MissAVBrowser:
             return []
 
     @classmethod
-    def fetch_all_pages(cls, url, max_pages=300, delay=0.35):
-        """Fetch sequential listing pages until the first empty page."""
+    def fetch_all_pages(cls, url, max_pages=300, delay=0.35,
+                        progress_callback=None, request_timeout=12):
+        """Fetch sequential listing pages until the first empty page.
+
+        Emits page-start/page-finish progress so callers can keep users informed.
+        Each individual HTTP attempt is bounded by request_timeout seconds.
+        """
         import time
         from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
         parts = urlsplit(url)
@@ -295,8 +300,18 @@ class MissAVBrowser:
             if page_url in seen_urls:
                 break
             seen_urls.add(page_url)
-            videos = cls.fetch_page(page_url)
+            if progress_callback:
+                try:
+                    progress_callback("page_start", page, max_pages, len(all_videos))
+                except Exception:
+                    pass
+            videos = cls.fetch_page(page_url, timeout=request_timeout)
             pages_scanned += 1
+            if progress_callback:
+                try:
+                    progress_callback("page_done", page, max_pages, len(all_videos) + len(videos))
+                except Exception:
+                    pass
             if not videos:
                 break
             for video in videos:
