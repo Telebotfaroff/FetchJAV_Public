@@ -199,19 +199,81 @@ function listingMessage(url, batch, page) {
     "📑 Selection page: <b>" + (page + 1) + "/" + pages + "</b>\n\n" +
     lines.join("\n") + "\n\nChoose videos, a preset quantity, or enter a custom number.";
 }
+async function refreshBulkDashboard(state, force = false) {
+  if (!state?.messageId || state.closed) return;
+  const now = Date.now();
+  const interval = 4000;
+  if (!force && (state.editing || now - state.lastEditAt < interval)) {
+    if (!state.timer) {
+      state.timer = setTimeout(() => {
+        state.timer = null;
+        refreshBulkDashboard(state).catch(error =>
+          console.error("[FetchJAV] Bulk dashboard edit failed:", error.message));
+      }, Math.max(250, interval - (now - state.lastEditAt)));
+    }
+    return;
+  }
+  if (state.editing) return;
+  state.editing = true;
+  state.lastEditAt = now;
+  const jobs = [...state.jobs.values()];
+  const count = stage => jobs.filter(job => job.stage === stage).length;
+  const completed = count("complete");
+  const failed = count("failed");
+  const skipped = count("skipped");
+  const active = jobs.filter(job => ["queued", "download", "assembly", "upload"].includes(job.stage));
+  const lines = active.slice(0, 7).map(job => {
+    const label = ({ queued: "⏳ Queued", download: "⬇️ Downloading", assembly: "🧩 Assembling", upload: "⬆️ Uploading" })[job.stage] || job.stage;
+    const match = String(job.status || "").match(/(?:Progress|Assembly).*?(\d{1,3})%|\b(\d{1,3})%/i);
+    const pct = match ? " · " + (match[1] || match[2]) + "%" : "";
+    return "• <b>" + escapeHtml(job.title).slice(0, 75) + "</b>\n  " + label + pct;
+  });
+  const total = jobs.length;
+  const body = "🚀 <b>FETCHJAV · BULK CONTROL</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "📦 Jobs: <b>" + total + "</b> · 🎉 Done: <b>" + completed + "</b> · ❌ Failed: <b>" + failed + "</b> · ♻️ Skipped: <b>" + skipped + "</b>\n" +
+    "⬇️ Download: <b>" + count("download") + "</b> · 🧩 Assembly: <b>" + count("assembly") + "</b> · ⬆️ Upload: <b>" + count("upload") + "</b> · ⏳ Queued: <b>" + count("queued") + "</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    (lines.length ? lines.join("\n") : "<i>All selected jobs have finished.</i>") +
+    (active.length > lines.length ? "\n…and " + (active.length - lines.length) + " more active/queued jobs" : "") +
+    "\n\n<i>One live dashboard · updates at most once every 4 seconds</i>";
+  try {
+    await state.api.editMessageText(state.chatId, state.messageId, body, { parse_mode: "HTML" });
+  } catch (error) {
+    if (!String(error.message).includes("message is not modified"))
+      console.error("[FetchJAV] Bulk dashboard edit failed:", error.message);
+  } finally {
+    state.editing = false;
+    if (state.closed && state.timer) { clearTimeout(state.timer); state.timer = null; }
+  }
+}
 async function queueListingCount(ctx, batchId, requested) {
   const batch = listingBatches.get(batchId);
   if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
     return ctx.reply("This listing selection expired. Send the listing URL again.");
   const count = Math.max(1, Math.min(batch.entries.length, Number.parseInt(requested, 10) || 0));
-  let queued = 0;
-  for (const entry of batch.entries.slice(0, count)) {
-    if (!sessions.has(entry.id)) continue;
-    try { await downloadAndDeliver(ctx, entry.id, { acknowledge: false }); queued++; }
-    catch (error) { console.error("[FetchJAV] Listing queue error:", error.message); }
+  const selected = batch.entries.slice(0, count).filter(entry => sessions.has(entry.id));
+  if (!selected.length) return ctx.reply("No unprocessed videos remain in this selection.");
+  const dashboard = await ctx.reply("🚀 <b>FETCHJAV · BULK CONTROL</b>\n\nStarting " + selected.length +
+    " selected videos…", { parse_mode: "HTML" });
+  const bulkState = {
+    chatId: ctx.chat.id, messageId: dashboard.message_id, api: ctx.api,
+    jobs: new Map(), lastEditAt: 0, editing: false, timer: null, closed: false
+  };
+  for (const entry of selected) {
+    bulkState.jobs.set(entry.id, { title: entry.title, stage: "queued", status: "Queued" });
   }
-  await ctx.reply("🚀 Queued <b>" + queued + "</b> of " + count +
-    " requested videos. Normal worker limits apply.", { parse_mode: "HTML" });
+  await refreshBulkDashboard(bulkState, true);
+  for (const entry of selected) {
+    try {
+      await downloadAndDeliver(ctx, entry.id, { acknowledge: false, bulkState });
+    } catch (error) {
+      const job = bulkState.jobs.get(entry.id);
+      if (job) { job.stage = "failed"; job.status = String(error.message || error); }
+      console.error("[FetchJAV] Listing queue error:", error.message);
+      await refreshBulkDashboard(bulkState);
+    }
+  }
+  bulkState.started = true;
+  await refreshBulkDashboard(bulkState);
 }
 async function inspectListing(ctx, url) {
   const status = await ctx.reply("🔎 <b>FETCHJAV · SCANNING ALL LISTING PAGES</b>\n\nDiscovering pagination and checking upload history…", { parse_mode: "HTML" });
@@ -318,7 +380,7 @@ async function inspectUrl(ctx, url) {
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }
 }
-async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null, quality = defaultQuality } = {}) {
+async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null, bulkState = null, quality = defaultQuality } = {}) {
   // Acknowledge Telegram's callback immediately. GitHub duplicate checks can
   // take several seconds; delaying this acknowledgement makes the button look dead.
   if (acknowledge) await ctx.answerCallbackQuery({ text: "Checking upload history…" });
@@ -328,24 +390,46 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
   }
   const identity = session.identity || identifyVideo(session.url);
   if (identity.code && activeCodes.has(identity.code)) {
+    if (bulkState) {
+      const job = bulkState.jobs.get(taskId);
+      if (job) { job.stage = "skipped"; job.status = "Already processing"; }
+      await refreshBulkDashboard(bulkState);
+      return;
+    }
     return ctx.reply("This video is already being processed.");
   }
   const previous = await store.isUploaded(identity.code, session.url);
   if (previous) {
     sessions.delete(taskId);
+    if (bulkState) {
+      const job = bulkState.jobs.get(taskId);
+      if (job) { job.stage = "skipped"; job.status = "Already uploaded"; }
+      await refreshBulkDashboard(bulkState);
+      return;
+    }
     return ctx.reply("♻️ This video is already in your upload history.");
   }
   sessions.delete(taskId);
   if (identity.code) activeCodes.add(identity.code);
   const autoJob = autoState ? { title: session.result.title || identity.code || "Video", status: "🟡 <b>QUEUED</b> · " + escapeHtml(identity.code || "Video") } : null;
   if (autoState) { autoState.jobs.set(taskId, autoJob); await refreshAutoDashboard(autoState); }
-  const status = autoState ? { message_id: autoState.messageId } : await ctx.reply(
+  const bulkJob = bulkState?.jobs.get(taskId);
+  const status = autoState || bulkState ? { message_id: (autoState || bulkState).messageId } : await ctx.reply(
     "🟡 <b>FETCHJAV · QUEUED</b>\n\n🌐 " + escapeHtml(new URL(session.url).hostname) +
     "\n⏳ Waiting for a download worker…", { parse_mode: "HTML" }
   );
   const updateStatus = async message => {
     if (autoState) { autoJob.status = message; await refreshAutoDashboard(autoState); }
-    else await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id, message);
+    else if (bulkState) {
+      if (bulkJob) {
+        bulkJob.status = message;
+        if (message.includes("DELIVERY COMPLETE")) bulkJob.stage = "complete";
+        else if (message.includes("FAILED")) bulkJob.stage = "failed";
+        else if (message.includes("CANCELLED")) bulkJob.stage = "failed";
+        else bulkJob.stage = state.stage;
+      }
+      await refreshBulkDashboard(bulkState);
+    } else await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id, message);
   };
   const state = { chatId: ctx.chat.id, cancelled: false, handle: null, stage: "queued" };
   activeDownloads.set(taskId, state);
