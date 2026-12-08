@@ -57,6 +57,18 @@ export class GitHubStore {
     ]);
     return { secrets: secrets || {}, bot: bot || {} };
   }
+  async saveFileNextKeys(rawKeys) {
+    const keys = [...new Set(String(rawKeys || "").split(/[,;\\r\\n]+/).map(value => value.trim()).filter(Boolean))];
+    if (!keys.length) throw new Error("At least one FileNext API key is required.");
+    if (keys.some(key => key.length > 512 || /\\s/.test(key))) throw new Error("One or more API keys have invalid formatting.");
+    const secrets = await this.readJson("config/secrets.json", {});
+    const updated = { ...(secrets || {}), FILENEXT_API_KEYS: keys };
+    delete updated.FILENEXT_API_KEY;
+    delete updated.FILENEXT_KEYS;
+    delete updated.OPENFILE_API_KEY;
+    await this.writeJson("config/secrets.json", updated, "FetchJAV: update FileNext API credentials");
+    return keys.length;
+  }
   async loadWorkerSettings() {
     const settings = await this.readJson("fetchjav/settings.json", {});
     return {
