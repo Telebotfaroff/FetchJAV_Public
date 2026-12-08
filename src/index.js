@@ -278,7 +278,8 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
             lastAt = now;
           }
         });
-        if (autoState) autoState.completed++;\n        if (autoState) autoState.completed++;\n        const historyRecord = {
+        if (autoState) autoState.completed++;
+        const historyRecord = {
           schema_version: 1,
           source: identity.source,
           code: identity.code || identity.canonical_url,
