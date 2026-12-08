@@ -19,9 +19,9 @@ The bot uses:
 5. The bot downloads the MP4, then uploads it to the configured Telegram destination.
 6. The bot removes the local MP4 after a successful upload. Failed uploads retain the file for recovery.
 
-Commands: `/start`, `/help`, `/status`, `/settings`, `/cancel`.
+Commands: `/start`, `/help`, `/status`, `/settings`, `/auto`, `/stopauto`, `/cancel`.
 
-Use `/settings` to independently increase or decrease download and upload workers from 1 to 3. Settings are saved in `fetchjav/settings.json` in the private GitHub database and restored after restart. The WZGram process accepts concurrent upload jobs with a hard ceiling of three; the Node queue applies the selected limit.
+Use `/auto` to start MissAV autopilot. It randomly chooses a page from the built-in MissAV home, actress, genre and maker listing set, scans up to page 15, checks every candidate against the private GitHub upload history, and queues up to three new videos per scanned page. `/auto status` shows whether autopilot is running and the queue load; `/stopauto` stops further scanning while already queued downloads/uploads finish. Auto mode applies backpressure when the download or upload queues reach twice their configured worker count, so it does not create an unbounded backlog. JableTV is not included in auto mode.\n\nUse `/settings` to independently increase or decrease download and upload workers from 1 to 3. Settings are saved in `fetchjav/settings.json` in the private GitHub database and restored after restart. The WZGram process accepts concurrent upload jobs with a hard ceiling of three; the Node queue applies the selected limit.
 
 ### Configure
 
