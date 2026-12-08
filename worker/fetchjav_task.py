@@ -76,6 +76,13 @@ def main():
     mode, url, output_dir = sys.argv[1:4]
     os.makedirs(output_dir, exist_ok=True)
 
+    if mode == "list_page":
+        from M3U8Sites.SiteMissAV import MissAVBrowser
+        videos = MissAVBrowser.fetch_page(url, timeout=12)
+        emit("result", source=url, count=len(videos), pages_scanned=1,
+             max_pages_reached=False, videos=videos)
+        return
+
     if mode == "list":
         from M3U8Sites.SiteMissAV import MissAVBrowser
         def listing_progress(stage, page, max_pages, found, page_videos=None):
