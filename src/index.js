@@ -682,7 +682,7 @@ bot.on("message:text", async ctx => {
     const rawChannel = ctx.message.text.trim();
     if (/^off$/i.test(rawChannel)) dumpChannel = "off";
     else {
-      if (!/^-100\\d{5,}$/.test(rawChannel)) return ctx.reply("Send a valid numeric channel ID beginning with -100, or send off.");
+      if (!/^-100\d{5,}$/.test(rawChannel)) return ctx.reply("Send a valid numeric channel ID beginning with -100, or send off.");
       try {
         const chat = await bot.api.getChat(rawChannel);
         if (chat.type !== "channel" && chat.type !== "supergroup") return ctx.reply("That ID is not a channel or supergroup.");
