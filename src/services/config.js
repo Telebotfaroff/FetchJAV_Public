@@ -26,7 +26,11 @@ export function applyPrivateConfig({ secrets = {}, bot = {} }) {
     UPLOAD_WORKERS: ["UPLOAD_WORKERS"],
     MAX_WORKERS_PER_VIDEO: ["MAX_WORKERS_PER_VIDEO"],
     RESOLUTION: ["RESOLUTION"],
-    DOWNLOAD_DIR: ["DOWNLOAD_DIR"]
+    DOWNLOAD_DIR: ["DOWNLOAD_DIR"],
+    FILENEXT_API_KEY: ["FILENEXT_API_KEY", "OPENFILE_API_KEY"],
+    FILENEXT_API_KEYS: ["FILENEXT_API_KEYS", "FILENEXT_KEYS"],
+    FILENEXT_API_BASE: ["FILENEXT_API_BASE"],
+    FILENEXT_TIMEOUT_MS: ["FILENEXT_TIMEOUT_MS"]
   };
   for (const [target, names] of Object.entries(aliases)) {
     if (process.env[target]) continue;
