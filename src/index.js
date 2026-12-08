@@ -819,6 +819,27 @@ bot.command("help", async ctx => {
     { parse_mode: "HTML" }
   );
 });
+function qualitySettingsText() {
+  return "🎞 <b>DEFAULT VIDEO QUALITY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "Current default  ·  <b>" + escapeHtml(defaultQualityLabel(defaultQuality)) + "</b>\n\n" +
+    "<i>New downloads, including bulk and Auto mode, use this quality automatically. You can change it any time.</i>";
+}
+function qualitySettingsKeyboard() {
+  const choices = [
+    ["highest", "Best available"],
+    ["1080", "1080p"],
+    ["720", "720p"],
+    ["480", "480p"],
+    ["360", "360p"]
+  ];
+  const keyboard = new InlineKeyboard();
+  for (const [value, label] of choices) {
+    keyboard.text((defaultQuality === value ? "✓ " : "🎞 ") + label,
+      "defaultquality:" + value);
+    if (value === "highest" || value === "720" || value === "360") keyboard.row();
+  }
+  return keyboard.row().text("‹ Settings", "settings:home").text("⌂ Main", "panel:home");
+}
 function settingsHomeText() {
   const destination = { telegram: "Telegram only", filenext: "FileNext only", both: "Telegram + FileNext" }[uploadDestination] || "Telegram only";
   return "⚙️ <b>FETCHJAV CONTROL PANEL</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
