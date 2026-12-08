@@ -216,11 +216,25 @@ async function queueListingCount(ctx, batchId, requested) {
 async function inspectListing(ctx, url) {
   const status = await ctx.reply("🔎 <b>FETCHJAV · SCANNING ALL LISTING PAGES</b>\n\nDiscovering pagination and checking upload history…", { parse_mode: "HTML" });
   try {
-    const result = await runFetchJav("list", url, storage).promise;
+    let lastScanEdit = 0;
+    const result = await runFetchJav("list", url, storage, event => {
+      if (event.event !== "listing_progress") return;
+      const now = Date.now();
+      if (event.stage !== "page_start" && now - lastScanEdit < 3500) return;
+      lastScanEdit = now;
+      const phase = event.stage === "page_start" ? "FETCHING LISTING PAGE" : "PAGE RECEIVED";
+      void safeEdit(ctx, status.message_id,
+        "🔎 <b>FETCHJAV · SCANNING MISSAV</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+        "🌐 <code>" + escapeHtml(new URL(url).hostname) + "</code>\n" +
+        "📄 " + phase + " <b>" + event.page + "</b> / " + event.max_pages + "\n" +
+        "🎬 Videos discovered: <b>" + event.found + "</b>\n\n" +
+        "<i>Pagination scan is active…</i>");
+    }).promise;
     const videos = result.videos || [];
     if (!videos.length) return safeEdit(ctx, status.message_id, "📭 <b>NO VIDEOS FOUND</b>\n\nNo videos were found across listing pagination.");
     const entries = [];
     let duplicates = 0;
+    let checkedHistory = 0;
     for (const video of videos) {
       if (!video.url) continue;
       const identity = identifyVideo(video.url);
@@ -233,6 +247,15 @@ async function inspectListing(ctx, url) {
       sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url: video.url,
         result: { title: video.title || identity.code || "MissAV video", thumbnail: video.thumbnail || "", site: "MissAV" }, identity });
       entries.push({ id, title: video.title || identity.code || "MissAV video", code: identity.code || "Video" });
+      checkedHistory++;
+      if (checkedHistory % 5 === 0 || checkedHistory === videos.length) {
+        await safeEdit(ctx, status.message_id,
+          "🔎 <b>FETCHJAV · CHECKING UPLOAD HISTORY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+          "📄 Listing pages scanned: <b>" + (result.pages_scanned || 1) + "</b>\n" +
+          "🎬 Videos checked: <b>" + checkedHistory + " / " + videos.length + "</b>\n" +
+          "🆕 New videos: <b>" + entries.length + "</b> · ♻️ Duplicates: <b>" + duplicates + "</b>\n\n" +
+          "<i>Comparing with your private upload history…</i>");
+      }
     }
     if (!entries.length) return safeEdit(ctx, status.message_id, "♻️ <b>ALL VIDEOS ALREADY PROCESSED</b>\n\nScanned " +
       (result.pages_scanned || 1) + " listing pages. No new videos remain.");
