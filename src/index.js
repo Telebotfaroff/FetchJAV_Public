@@ -29,6 +29,24 @@ const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x 
 const sessions = new Map();
 const activeDownloads = new Map();
 const activeCodes = new Set();
+const autoRuns = new Map();
+const AUTO_LISTINGS = [
+  "https://missav.ws/dm265/en",
+  "https://missav.ws/dm289/en/actresses/%E6%B3%A2%E5%A4%9A%E9%87%8E%E7%B5%90%E8%A1%A3",
+  "https://missav.ws/dm96/en/genres/Hd",
+  "https://missav.ws/dm825/en/makers/Moody%27s"
+];
+const AUTO_MAX_PER_PAGE = 3;
+const AUTO_MAX_PAGE_NUMBER = 15;
+function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+function shuffled(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
 function clamp(raw, min, max, fallback) {
   const n = Number.parseInt(raw, 10);
@@ -285,7 +303,7 @@ bot.command("start", async ctx => {
 bot.command("help", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(
-    "<b>FETCHJAV COMMANDS</b>\n/start — Open bot\n/help — Help\n/status — Queue status\n/settings — Configure worker limits\n/cancel — Cancel your active download\n\nSend a JableTV or MissAV video URL to begin.",
+    "<b>FETCHJAV COMMANDS</b>\n/start — Open bot\n/help — Help\n/status — Queue status\n/settings — Configure worker limits\n/auto — Start random MissAV autopilot\n/auto status — Autopilot status\n/stopauto — Stop autopilot\n/cancel — Cancel your active download\n\nSend a JableTV or MissAV video URL to begin.",
     { parse_mode: "HTML" }
   );
 });
@@ -311,6 +329,122 @@ bot.command("settings", async ctx => {
     reply_markup: workerSettingsKeyboard()
   });
 });
+async function runAuto(ctx, state) {
+  const chatKey = String(ctx.chat.id);
+  let scanned = 0, queued = 0, duplicates = 0, empty = 0;
+  const visited = new Set();
+  await ctx.reply(
+    "🤖 <b>FETCHJAV AUTOPILOT STARTED</b>\n\nI'll randomly scan MissAV listing pages, skip upload-history duplicates, and feed new videos into your normal download/upload queues.\n\nUse /stopauto to stop.",
+    { parse_mode: "HTML" }
+  );
+  try {
+    while (state.running) {
+      while (state.running && (
+        downloadQueue.size + downloadQueue.pending >= downloadQueue.concurrency * 2 ||
+        uploadQueue.size + uploadQueue.pending >= uploadQueue.concurrency * 2
+      )) await sleep(5000);
+      if (!state.running) break;
+
+      let listing, page, key;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        listing = AUTO_LISTINGS[Math.floor(Math.random() * AUTO_LISTINGS.length)];
+        page = 1 + Math.floor(Math.random() * AUTO_MAX_PAGE_NUMBER);
+        key = listing + "?page=" + page;
+        if (!visited.has(key)) break;
+      }
+      if (visited.has(key)) { visited.clear(); continue; }
+      visited.add(key);
+      scanned++;
+      const pageUrl = page <= 1 ? listing : listing + (listing.includes("?") ? "&" : "?") + "page=" + page;
+      console.log("[FetchJAV][AUTO] Scanning " + pageUrl);
+      let result;
+      try { result = await runFetchJav("list", pageUrl, storage).promise; }
+      catch (error) {
+        console.error("[FetchJAV][AUTO] Listing scan failed:", error.message);
+        await sleep(2500);
+        continue;
+      }
+      const videos = shuffled(result.videos || []);
+      if (!videos.length) {
+        empty++;
+        console.log("[FetchJAV][AUTO] No video cards found on selected page.");
+        await sleep(1500);
+        continue;
+      }
+
+      let pageQueued = 0;
+      for (const video of videos) {
+        if (!state.running || pageQueued >= AUTO_MAX_PER_PAGE) break;
+        if (!video.url || !supportedUrl(video.url)) continue;
+        const identity = identifyVideo(video.url);
+        if (activeCodes.has(identity.code)) { duplicates++; continue; }
+        let previous;
+        try { previous = await store.isUploaded(identity.code, video.url); }
+        catch (error) {
+          console.error("[FetchJAV][AUTO] History check failed; skipping safely:", error.message);
+          continue;
+        }
+        if (previous) { duplicates++; continue; }
+
+        const taskId = randomUUID();
+        sessions.set(taskId, {
+          chatId: ctx.chat.id, userId: ctx.from.id, url: video.url,
+          result: { title: video.title || identity.code, thumbnail: video.thumbnail || "", site: "MissAV" },
+          identity
+        });
+        await downloadAndDeliver(ctx, taskId, { acknowledge: false });
+        pageQueued++;
+        queued++;
+      }
+      console.log("[FetchJAV][AUTO] Page scanned. queued=" + pageQueued +
+        " total=" + queued + " duplicates=" + duplicates + " scanned_pages=" + scanned);
+      await sleep(2500);
+    }
+  } finally {
+    state.running = false;
+    autoRuns.delete(chatKey);
+    await ctx.reply(
+      "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\n\n📄 Pages scanned: <b>" + scanned +
+      "</b>\n⬇️ Videos queued: <b>" + queued +
+      "</b>\n♻️ Duplicates skipped: <b>" + duplicates +
+      "</b>\n📭 Empty pages: <b>" + empty + "</b>",
+      { parse_mode: "HTML" }
+    ).catch(() => {});
+  }
+}
+
+bot.command("auto", async ctx => {
+  if (!allowed(ctx)) return;
+  const key = String(ctx.chat.id);
+  const existing = autoRuns.get(key);
+  if ((ctx.match || "").trim().toLowerCase() === "status") {
+    if (!existing?.running) return ctx.reply("Autopilot is currently stopped. Send /auto to start.");
+    return ctx.reply(
+      "🤖 <b>AUTOPILOT RUNNING</b>\n⬇️ Downloads: " + downloadQueue.pending +
+      "/" + downloadQueue.concurrency + " active · " + downloadQueue.size + " waiting" +
+      "\n⬆️ Uploads: " + uploadQueue.pending + "/" + uploadQueue.concurrency +
+      " active · " + uploadQueue.size + " waiting",
+      { parse_mode: "HTML" }
+    );
+  }
+  if (existing?.running) return ctx.reply("🤖 Autopilot is already running. Use /auto status or /stopauto.");
+  const state = { running: true };
+  autoRuns.set(key, state);
+  runAuto(ctx, state).catch(error => {
+    console.error("[FetchJAV][AUTO] Fatal autopilot error:", error);
+    state.running = false;
+    autoRuns.delete(key);
+    ctx.reply("❌ Autopilot stopped: " + String(error.message || error).slice(0, 500)).catch(() => {});
+  });
+});
+bot.command("stopauto", async ctx => {
+  if (!allowed(ctx)) return;
+  const state = autoRuns.get(String(ctx.chat.id));
+  if (!state?.running) return ctx.reply("Autopilot is not running.");
+  state.running = false;
+  await ctx.reply("🛑 Stop requested. The current scan will finish, and queued downloads will continue.");
+});
+
 bot.command("status", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(
