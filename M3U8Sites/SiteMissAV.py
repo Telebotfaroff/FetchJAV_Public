@@ -309,7 +309,7 @@ class MissAVBrowser:
             pages_scanned += 1
             if progress_callback:
                 try:
-                    progress_callback("page_done", page, max_pages, len(all_videos) + len(videos))
+                    progress_callback("page_done", page, max_pages, len(all_videos) + len(videos), videos)
                 except Exception:
                     pass
             if not videos:
