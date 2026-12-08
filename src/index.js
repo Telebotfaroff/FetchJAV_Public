@@ -129,7 +129,7 @@ async function inspectUrl(ctx, url) {
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }
 }
-async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
+async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null } = {}) {
   // Acknowledge Telegram's callback immediately. GitHub duplicate checks can
   // take several seconds; delaying this acknowledgement makes the button look dead.
   if (acknowledge) await ctx.answerCallbackQuery({ text: "Checking upload history…" });
@@ -148,17 +148,22 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
   }
   sessions.delete(taskId);
   if (identity.code) activeCodes.add(identity.code);
-  const status = await ctx.reply(
-    "🟡 <b>FETCHJAV · QUEUED</b>\n\n🌐 " + escapeHtml(new URL(session.url).hostname) +
-    "\n⏳ Waiting for a download worker…",
-    { parse_mode: "HTML" }
+  const autoJob = autoState ? { title: session.result.title || identity.code || "Video", status: "🟡 <b>QUEUED</b> · " + escapeHtml(identity.code || "Video") } : null;
+  if (autoState) { autoState.jobs.set(taskId, autoJob); await refreshAutoDashboard(autoState, true); }
+  const status = autoState ? { message_id: autoState.messageId } : await ctx.reply(
+    "🟡 <b>FETCHJAV · QUEUED</b>\\n\\n🌐 " + escapeHtml(new URL(session.url).hostname) +
+    "\\n⏳ Waiting for a download worker…", { parse_mode: "HTML" }
   );
+  const updateStatus = async message => {
+    if (autoState) { autoJob.status = message; await refreshAutoDashboard(autoState); }
+    else await updateStatus( message);
+  };
   const state = { chatId: ctx.chat.id, cancelled: false, handle: null };
   activeDownloads.set(taskId, state);
 
   downloadQueue.add(async () => {
     if (state.cancelled) throw new Error("Cancelled before download started");
-    await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+    await updateStatus(
       "🔎 <b>FETCHJAV · PREPARING DOWNLOAD</b>\n\nResolving stream and preparing segments…");
     const startedAt = Date.now();
     // One Telegram progress edit at most every 4 seconds. Set the timestamp
@@ -174,7 +179,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
       const speed = event.speed > 0 ? formatBytes(event.speed) + "/s" : "Calculating…";
       const source = escapeHtml(new URL(session.url).hostname);
       const title = escapeHtml(session.result.title || "Video download");
-      await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+      await updateStatus(
         "🎬 <b>FETCHJAV</b>  <code>DOWNLOADING</code>\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
         "📄 <b>" + title + "</b>\n\n" +
@@ -192,7 +197,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
     const file = await handle.promise;
     return { ...file, startedAt, downloadSeconds: (Date.now() - startedAt) / 1000 };
   }).then(async file => {
-    await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+    await updateStatus(
       "✅ <b>DOWNLOAD COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
       "\n📦 " + formatBytes(file.size) +
       "\n🎞 " + file.width + "×" + file.height +
@@ -205,7 +210,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
       const uploadStarted = Date.now();
       let lastUpdate = uploadStarted, lastBytes = 0, lastAt = uploadStarted;
       const fileName = escapeHtml(String(file.path).split(/[\\/]/).pop() || "video.mp4");
-      await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+      await updateStatus(
         "📤 <b>FETCHJAV</b>  <code>TELEGRAM UPLOAD</code>\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
         "📁 <b>File</b>\n<code>" + fileName + "</code>\n\n" +
@@ -232,7 +237,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
               ? Math.max(0, Math.min(100, Math.floor(current / actualTotal * 100)))
               : 0;
             const eta = speed > 0 ? formatDuration((actualTotal - current) / speed) : "Calculating…";
-            await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+            await updateStatus(
               "📤 <b>FETCHJAV</b>  <code>UPLOADING TO TELEGRAM</code>\n" +
               "━━━━━━━━━━━━━━━━━━━━\n" +
               "📁 <b>File</b>\n<code>" + fileName + "</code>\n\n" +
@@ -248,7 +253,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
             lastAt = now;
           }
         });
-        const historyRecord = {
+        if (autoState) autoState.completed++;\n        const historyRecord = {
           schema_version: 1,
           source: identity.source,
           code: identity.code || identity.canonical_url,
@@ -266,7 +271,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
         await store.saveUpload(historyRecord);
         await unlink(file.path).catch(() => {});
         if (file.thumbnail) await unlink(file.thumbnail).catch(() => {});
-        await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+        await updateStatus(
           "🎉 <b>FETCHJAV · DELIVERY COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
           "\n📦 " + formatBytes(file.size) +
           "\n🎞 " + file.width + "×" + file.height +
@@ -276,14 +281,14 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true } = {}) {
           "\n\n🧹 Temporary video removed.");
       } catch (error) {
         console.error("[FetchJAV] Telegram upload failed:", error);
-        await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+        await updateStatus(
           "❌ <b>TELEGRAM UPLOAD FAILED</b>\n\n📄 " + escapeHtml(file.title) +
           "\n💾 File retained: <code>" + escapeHtml(file.path) + "</code>" +
           "\n\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
       }
     });
   }).catch(async error => {
-    await safeEdit({ api: ctx.api, chat: ctx.chat }, status.message_id,
+    await updateStatus(
       "❌ <b>FETCHJAV · DOWNLOAD FAILED</b>\n\n<code>" +
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }).finally(() => {
@@ -329,14 +334,35 @@ bot.command("settings", async ctx => {
     reply_markup: workerSettingsKeyboard()
   });
 });
+function autoDashboardText(state) {
+  const jobs = [...state.jobs.values()];
+  const queued = jobs.filter(job => job.status.includes("QUEUED")).length;
+  const lines = ["🤖 <b>FETCHJAV AUTOPILOT</b>  🟢 <b>RUNNING</b>", "━━━━━━━━━━━━━━━━━━━━",
+    "🌐 Source: <code>missav.ws</code>", "📄 Pages scanned: <b>" + (state.scanned || 0) + "</b> · ♻️ Duplicates: <b>" + (state.duplicates || 0) + "</b>",
+    "⬇️ Downloads: <b>" + downloadQueue.pending + "/" + downloadQueue.concurrency + "</b> · ⬆️ Uploads: <b>" + uploadQueue.pending + "/" + uploadQueue.concurrency + "</b>",
+    "🟡 Queued: <b>" + queued + "</b> · 🎉 Completed: <b>" + (state.completed || 0) + "</b>"];
+  for (const job of jobs.slice(0, 5)) { lines.push("━━━━━━━━━━━━━━━━━━━━"); lines.push("📄 <b>" + escapeHtml(job.title).slice(0, 150) + "</b>"); lines.push(job.status); }
+  if (!jobs.length) lines.push("⏳ Waiting for the next available task…");
+  lines.push("━━━━━━━━━━━━━━━━━━━━", "<i>/auto status · /stopauto</i>");
+  return lines.join("\\n");
+}
+async function refreshAutoDashboard(state, force = false) {
+  if (!state?.messageId || !state.api) return;
+  const now = Date.now(); if (!force && now - (state.lastDashboardEdit || 0) < 4000) return;
+  state.lastDashboardEdit = now;
+  try { await state.api.editMessageText(state.chatId, state.messageId, autoDashboardText(state), { parse_mode: "HTML" }); }
+  catch (error) { if (!String(error.message).includes("message is not modified")) console.error("[FetchJAV][AUTO] Dashboard edit failed:", error.message); }
+}
 async function runAuto(ctx, state) {
   const chatKey = String(ctx.chat.id);
   let scanned = 0, queued = 0, duplicates = 0, empty = 0;
   const visited = new Set();
-  await ctx.reply(
+  const dashboard = await ctx.reply(
     "🤖 <b>FETCHJAV AUTOPILOT STARTED</b>\n\nI'll randomly scan MissAV listing pages, skip upload-history duplicates, and feed new videos into your normal download/upload queues.\n\nUse /stopauto to stop.",
     { parse_mode: "HTML" }
   );
+  Object.assign(state, { messageId: dashboard.message_id, chatId: ctx.chat.id, api: ctx.api, jobs: new Map(), completed: 0, lastDashboardEdit: 0, scanned: 0, duplicates: 0 });
+  await refreshAutoDashboard(state, true);
   try {
     while (state.running) {
       while (state.running && (
@@ -384,7 +410,7 @@ async function runAuto(ctx, state) {
           console.error("[FetchJAV][AUTO] History check failed; skipping safely:", error.message);
           continue;
         }
-        if (previous) { duplicates++; continue; }
+        if (previous) { duplicates++; state.duplicates = duplicates; await refreshAutoDashboard(state); continue; }
 
         const taskId = randomUUID();
         sessions.set(taskId, {
@@ -392,7 +418,7 @@ async function runAuto(ctx, state) {
           result: { title: video.title || identity.code, thumbnail: video.thumbnail || "", site: "MissAV" },
           identity
         });
-        await downloadAndDeliver(ctx, taskId, { acknowledge: false });
+        await downloadAndDeliver(ctx, taskId, { acknowledge: false, autoState: state });
         pageQueued++;
         queued++;
       }
@@ -403,13 +429,10 @@ async function runAuto(ctx, state) {
   } finally {
     state.running = false;
     autoRuns.delete(chatKey);
-    await ctx.reply(
-      "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\n\n📄 Pages scanned: <b>" + scanned +
-      "</b>\n⬇️ Videos queued: <b>" + queued +
-      "</b>\n♻️ Duplicates skipped: <b>" + duplicates +
-      "</b>\n📭 Empty pages: <b>" + empty + "</b>",
-      { parse_mode: "HTML" }
-    ).catch(() => {});
+    const summary = "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\\n━━━━━━━━━━━━━━━━━━━━\\n📄 Pages scanned: <b>" + scanned +
+      "</b>\\n⬇️ Videos queued: <b>" + queued + "</b>\\n♻️ Duplicates skipped: <b>" + duplicates +
+      "</b>\\n📭 Empty pages: <b>" + empty + "</b>\\n🎉 Completed uploads: <b>" + state.completed + "</b>";
+    if (state.messageId) await state.api.editMessageText(state.chatId, state.messageId, summary, { parse_mode: "HTML" }).catch(() => {});
   }
 }
 
