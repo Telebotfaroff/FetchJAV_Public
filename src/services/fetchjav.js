@@ -27,7 +27,7 @@ export function runFetchJav(mode, url, outputDir, onEvent = () => {}) {
         if (!line.trim()) continue;
         try {
           const event = JSON.parse(line);
-          if (event.event === "progress") onEvent(event);
+          if (event.event === "progress" || event.event === "phase") onEvent(event);
           else if (event.event === "result") {
             settled = true;
             resolveTask(event);
