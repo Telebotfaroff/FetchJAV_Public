@@ -826,7 +826,7 @@ function autoDashboardText(state) {
   const queued = jobs.filter(job => job.status.includes("QUEUED")).length;
   const lines = ["🤖 <b>FETCHJAV AUTOPILOT</b>  🟢 <b>RUNNING</b>", "━━━━━━━━━━━━━━━━━━━━",
     "🌐 Source: <code>missav.ws</code>", "📄 Pages scanned: <b>" + (state.scanned || 0) + "</b> · ♻️ Duplicates: <b>" + (state.duplicates || 0) + "</b>",
-    "⬇️ Downloads: <b>" + downloadQueue.pending + "/" + downloadQueue.concurrency + "</b> · ⬆️ Uploads: <b>" + assemblyQueue.pending + "/" + assemblyQueue.concurrency + " assembly · ⬆️ " + uploadQueue.pending + "/" + uploadQueue.concurrency + "</b>",
+    "⬇️ Downloads: <b>" + downloadQueue.pending + "/" + downloadQueue.concurrency + "</b> · 🧩 Assembly: <b>" + assemblyQueue.pending + "/" + assemblyQueue.concurrency + "</b> · ⬆️ Uploads: <b>" + uploadQueue.pending + "/" + uploadQueue.concurrency + "</b>",
     "🟡 Queued: <b>" + queued + "</b> · 🎉 Completed: <b>" + (state.completed || 0) + "</b>"];
   for (const job of jobs.slice(0, 4)) { lines.push("━━━━━━━━━━━━━━━━━━━━"); lines.push("📄 <b>" + escapeHtml(job.title).slice(0, 150) + "</b>"); lines.push(job.status.slice(0, 650)); }
   if (!jobs.length) lines.push("⏳ Waiting for the next available task…");
@@ -933,7 +933,8 @@ bot.command("auto", async ctx => {
     return ctx.reply(
       "🤖 <b>AUTOPILOT RUNNING</b>\n⬇️ Downloads: " + downloadQueue.pending +
       "/" + downloadQueue.concurrency + " active · " + downloadQueue.size + " waiting" +
-      "\n⬆️ Uploads: " + assemblyQueue.pending + "/" + assemblyQueue.concurrency + " assembly · ⬆️ " + uploadQueue.pending + "/" + uploadQueue.concurrency +
+      "\n🧩 Assembly: " + assemblyQueue.pending + "/" + assemblyQueue.concurrency + " active · " + assemblyQueue.size + " waiting" +
+      "\n⬆️ Uploads: " + uploadQueue.pending + "/" + uploadQueue.concurrency +
       " active · " + uploadQueue.size + " waiting",
       { parse_mode: "HTML" }
     );
@@ -961,6 +962,8 @@ bot.command("status", async ctx => {
   await ctx.reply(
     "📊 <b>FETCHJAV STATUS</b>\n\n⬇️ Downloads: <b>" + downloadQueue.pending +
     "/" + downloadQueue.concurrency + "</b> active · " + downloadQueue.size + " queued" +
+    "\n🧩 Assembly: <b>" + assemblyQueue.pending +
+    "/" + assemblyQueue.concurrency + "</b> active · " + assemblyQueue.size + " queued" +
     "\n⬆️ Uploads: <b>" + uploadQueue.pending +
     "/" + uploadQueue.concurrency + "</b> active · " + uploadQueue.size + " queued" +
     "\n🧩 Segment workers per video: <b>" + segmentWorkers + "</b>" +
@@ -999,7 +1002,7 @@ bot.callbackQuery(/^defaultquality:(highest|1080|720|480|360)$/, async ctx => {
 });
 bot.callbackQuery(/^workers:(download|assembly|upload|segments):(\d+)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  const [, type, rawValue] = ctx.callbackQuery.data.match(/^workers:(download|upload|segments):(\d+)$/);
+  const [, type, rawValue] = ctx.callbackQuery.data.match(/^workers:(download|assembly|upload|segments):(\d+)$/);
   const value = Number(rawValue);
   const max = type === "segments" ? 16 : 3;
   if (!Number.isInteger(value) || value < 1 || value > max)
