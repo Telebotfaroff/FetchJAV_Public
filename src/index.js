@@ -272,16 +272,21 @@ async function queueListingCount(ctx, batchId, requested) {
     bulkState.jobs.set(entry.id, { title: entry.title, stage: "queued", status: "Queued" });
   }
   await refreshBulkDashboard(bulkState, true);
-  for (const entry of selected) {
+  // Initialize every selected job independently. A preflight/database error
+  // for one entry must never prevent later entries from entering the pipeline.
+  await Promise.allSettled(selected.map(async entry => {
     try {
       await downloadAndDeliver(ctx, entry.id, { acknowledge: false, bulkState });
     } catch (error) {
       const job = bulkState.jobs.get(entry.id);
-      if (job) { job.stage = "failed"; job.status = String(error.message || error); }
-      console.error("[FetchJAV] Listing queue error:", error.message);
+      if (job) {
+        job.stage = "failed";
+        job.status = String(error?.message || error || "Queue initialization failed");
+      }
+      console.error("[FetchJAV] Bulk job initialization failed (" + entry.id + "):", error);
       await refreshBulkDashboard(bulkState);
     }
-  }
+  }));
   bulkState.started = true;
   await refreshBulkDashboard(bulkState);
 }
