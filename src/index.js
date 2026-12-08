@@ -1444,7 +1444,11 @@ bot.on("message:text", async ctx => {
   if (!supportedUrl(url)) return ctx.reply("Send one supported JableTV or MissAV video-page URL.");
   await inspectUrl(ctx, url);
 });
-bot.catch(error => console.error("[Telegram] Update error:", error));
+bot.catch(error => {
+  // Never print the complete Grammy context: it contains the bot API token.
+  const cause = error?.error;
+  console.error("[Telegram] Update error:", cause?.stack || cause?.message || String(cause || error));
+});
 
 process.once("SIGINT", () => { uploader.stop(); bot.stop(); });
 process.once("SIGTERM", () => { uploader.stop(); bot.stop(); });
