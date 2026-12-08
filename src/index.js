@@ -221,7 +221,8 @@ async function refreshBulkDashboard(state, force = false) {
   const completed = count("complete");
   const failed = count("failed");
   const skipped = count("skipped");
-  const active = jobs.filter(job => ["queued", "download", "assembly", "upload"].includes(job.stage));
+  const active = jobs.filter(job => ["queued", "download", "assembly", "upload"].includes(job.stage))
+    .sort((a, b) => ({ upload: 0, assembly: 1, download: 2, queued: 3 }[a.stage] - ({ upload: 0, assembly: 1, download: 2, queued: 3 }[b.stage]));
   const lines = active.slice(0, 7).map(job => {
     const label = ({ queued: "⏳ Queued", download: "⬇️ Downloading", assembly: "🧩 Assembling", upload: "⬆️ Uploading" })[job.stage] || job.stage;
     const match = String(job.status || "").match(/(?:Progress|Assembly).*?(\d{1,3})%|\b(\d{1,3})%/i);
@@ -608,7 +609,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
               "━━━━━━━━━━━━━━━━━━━━\n<i>Uploading all parts in order…</i>";
             // A separate Telegram message makes the split event visible even
             // when the live progress message is edited repeatedly.
-            await ctx.api.sendMessage(ctx.chat.id, splitNotice, { parse_mode: "HTML" });
+            if (!bulkState) await ctx.api.sendMessage(ctx.chat.id, splitNotice, { parse_mode: "HTML" });
             await updateStatus(splitNotice);
           }
           for (let partIndex = 0; partIndex < telegramParts.length; partIndex++) {
