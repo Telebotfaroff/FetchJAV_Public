@@ -24,6 +24,10 @@ const uploader = new WzgramUploader();
 const fileNext = new FileNextClient();
 const storage = resolve(process.env.DOWNLOAD_DIR || "./downloads");
 const savedWorkerSettings = await store.loadWorkerSettings();
+const VALID_DEFAULT_QUALITIES = new Set(["highest", "1080", "720", "480", "360"]);
+let defaultQuality = VALID_DEFAULT_QUALITIES.has(String(savedWorkerSettings.default_quality || "highest"))
+  ? String(savedWorkerSettings.default_quality || "highest") : "highest";
+const defaultQualityLabel = value => value === "highest" ? "Best available" : value + "p";
 const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 3, 2);
 const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 3, 2);
 let dumpChannel = savedWorkerSettings.dump_channel ?? process.env.UPLOAD_CHAT_ID ?? "";
@@ -145,7 +149,8 @@ function qualityKeyboard(sessionId, options = []) {
   choices.forEach((option, index) => {
     const value = String(option.value || "highest");
     const label = String(option.label || (value === "highest" ? "Best available" : value + "p"));
-    keyboard.text("🎞 " + label, "quality:" + sessionId + ":" + value);
+    const isDefault = value === defaultQuality;
+    keyboard.text((isDefault ? "✓ " : "🎞 ") + label + (isDefault ? " · default" : ""), "quality:" + sessionId + ":" + value);
     if (index % 2 === 1) keyboard.row();
   });
   if (choices.length % 2) keyboard.row();
@@ -284,7 +289,7 @@ async function inspectUrl(ctx, url) {
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }
 }
-async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null, quality = "highest" } = {}) {
+async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null, quality = defaultQuality } = {}) {
   // Acknowledge Telegram's callback immediately. GitHub duplicate checks can
   // take several seconds; delaying this acknowledgement makes the button look dead.
   if (acknowledge) await ctx.answerCallbackQuery({ text: "Checking upload history…" });
@@ -605,7 +610,8 @@ function settingsHomeText() {
   return "⚙️ <b>FETCHJAV SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "📤 <b>Delivery</b>\n" +
     "Destination: <b>" + destination + "</b>\n" +
-    "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\n\n" +
+    "⬇️ Downloads: <b>" + downloadQueue.concurrency + "/3</b> · ⬆️ Uploads: <b>" + uploadQueue.concurrency + "/3</b>\n" +
+    "🎞 <b>Default quality:</b> " + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n\n" +
     "📡 <b>Telegram</b>\n" +
     "Dump channel: <code>" + escapeHtml(dumpChannel && dumpChannel !== "off" ? dumpChannel : "Current chat") + "</code>\n\n" +
     "☁️ <b>FileNext</b>\n" +
@@ -617,7 +623,30 @@ function settingsHomeKeyboard() {
   return new InlineKeyboard()
     .text("⚙️ Workers", "settings:workers")
     .text("📤 Delivery", "settings:delivery").row()
+    .text("🎞 Default quality", "settings:quality")
     .text("☁️ FileNext", "settings:filenext");
+}
+function qualitySettingsText() {
+  return "🎞 <b>DEFAULT VIDEO QUALITY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+    "Current default: <b>" + escapeHtml(defaultQualityLabel(defaultQuality)) + "</b>\n\n" +
+    "This quality is used automatically by /auto and is marked in the per-video quality picker. " +
+    "You can still choose a different quality for an individual video.";
+}
+function qualitySettingsKeyboard() {
+  const choices = [
+    ["highest", "Best available"],
+    ["1080", "1080p"],
+    ["720", "720p"],
+    ["480", "480p"],
+    ["360", "360p"]
+  ];
+  const keyboard = new InlineKeyboard();
+  choices.forEach(([value, label], index) => {
+    keyboard.text((defaultQuality === value ? "✓ " : "") + label, "defaultquality:" + value);
+    if (index % 2 === 1) keyboard.row();
+  });
+  if (choices.length % 2) keyboard.row();
+  return keyboard.text("‹ Back to settings", "settings:home");
 }
 function workerSettingsText() {
   return "⚙️ <b>WORKER SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
@@ -659,14 +688,15 @@ function fileNextSettingsKeyboard() {
     .text("💬 Set link-card chat", "filenextchat:set").row()
     .text("‹ Back to settings", "settings:home");
 }
-bot.callbackQuery(/^settings:(home|workers|delivery|filenext)$/, async ctx => {
+bot.callbackQuery(/^settings:(home|workers|delivery|filenext|quality)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const page = ctx.callbackQuery.data.split(":")[1];
   const views = {
     home: [settingsHomeText, settingsHomeKeyboard],
     workers: [workerSettingsText, workerSettingsKeyboard],
     delivery: [deliverySettingsText, deliverySettingsKeyboard],
-    filenext: [fileNextSettingsText, fileNextSettingsKeyboard]
+    filenext: [fileNextSettingsText, fileNextSettingsKeyboard],
+    quality: [qualitySettingsText, qualitySettingsKeyboard]
   };
   const [render, keyboard] = views[page];
   await ctx.answerCallbackQuery();
@@ -692,6 +722,7 @@ bot.callbackQuery(/^destination:(telegram|filenext|both)$/, async ctx => {
       dump_channel: dumpChannel,
       upload_destination: uploadDestination,
       filenext_chat: fileNextChat,
+      default_quality: defaultQuality,
       updated_at: new Date().toISOString()
     });
     await safeEdit(ctx, ctx.callbackQuery.message.message_id, deliverySettingsText(), { reply_markup: deliverySettingsKeyboard() });
@@ -865,6 +896,32 @@ bot.command("status", async ctx => {
     { parse_mode: "HTML" }
   );
 });
+bot.callbackQuery(/^defaultquality:(highest|1080|720|480|360)$/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const value = ctx.callbackQuery.data.split(":")[1];
+  const previous = defaultQuality;
+  defaultQuality = value;
+  await ctx.answerCallbackQuery({ text: "Saving default quality…" });
+  try {
+    await store.saveWorkerSettings({
+      download_workers: downloadQueue.concurrency,
+      upload_workers: uploadQueue.concurrency,
+      dump_channel: dumpChannel,
+      upload_destination: uploadDestination,
+      filenext_chat: fileNextChat,
+      default_quality: defaultQuality,
+      updated_at: new Date().toISOString()
+    });
+    await safeEdit(ctx, ctx.callbackQuery.message.message_id, qualitySettingsText(), {
+      reply_markup: qualitySettingsKeyboard()
+    });
+    console.log("[FetchJAV] Default quality saved: " + defaultQuality);
+  } catch (error) {
+    defaultQuality = previous;
+    console.error("[FetchJAV] Could not persist default quality:", error);
+    await ctx.reply("⚠️ Could not save default quality: " + String(error.message).slice(0, 300));
+  }
+});
 bot.callbackQuery(/^workers:(download|upload):([1-3])$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const [, type, rawValue] = ctx.callbackQuery.data.match(/^workers:(download|upload):([1-3])$/);
@@ -879,6 +936,7 @@ bot.callbackQuery(/^workers:(download|upload):([1-3])$/, async ctx => {
       dump_channel: dumpChannel,
       upload_destination: uploadDestination,
       filenext_chat: fileNextChat,
+      default_quality: defaultQuality,
       updated_at: new Date().toISOString()
     });
     await safeEdit(ctx, ctx.callbackQuery.message.message_id, workerSettingsText(), {
@@ -994,7 +1052,7 @@ bot.on("message:text", async ctx => {
       } catch (error) { return ctx.reply("Could not verify that chat. Add the bot to it first.\n" + String(error.message).slice(0, 300)); }
     }
     try {
-      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, updated_at: new Date().toISOString() });
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
       return ctx.reply(fileNextSettingsText(), { parse_mode: "HTML", reply_markup: fileNextSettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save FileNext chat: " + String(error.message).slice(0, 300)); }
   }
@@ -1015,7 +1073,7 @@ bot.on("message:text", async ctx => {
       } catch (error) { return ctx.reply("Could not verify that channel. Add the bot as an administrator first.\n" + String(error.message).slice(0, 300)); }
     }
     try {
-      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, updated_at: new Date().toISOString() });
+      await store.saveWorkerSettings({ download_workers: downloadQueue.concurrency, upload_workers: uploadQueue.concurrency, dump_channel: dumpChannel, upload_destination: uploadDestination, filenext_chat: fileNextChat, default_quality: defaultQuality, updated_at: new Date().toISOString() });
       return ctx.reply(deliverySettingsText(), { parse_mode: "HTML", reply_markup: deliverySettingsKeyboard() });
     } catch (error) { return ctx.reply("Could not save dump channel: " + String(error.message).slice(0, 300)); }
   }
