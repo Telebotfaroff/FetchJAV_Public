@@ -20,16 +20,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout telegram-bot
+      - name: Checkout main
         uses: actions/checkout@v4
         with:
-          ref: telegram-bot
+          ref: main
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies
         run: npm install --ignore-scripts
