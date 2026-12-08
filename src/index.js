@@ -503,7 +503,7 @@ bot.command("start", async ctx => {
 bot.command("help", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(
-    "<b>FETCHJAV COMMANDS</b>\n/start — Open bot\n/help — Help\n/status — Queue status\n/settings — Configure worker limits\n/auto — Start random MissAV autopilot\n/auto status — Autopilot status\n/stopauto — Stop autopilot\n/cancel — Cancel your active download\n\nSend a JableTV or MissAV video URL to begin.",
+    "<b>FETCHJAV COMMANDS</b>\n/start — Open bot\n/help — Help\n/status — Queue status\n/settings — Configure workers and upload destinations\n/auto — Start random MissAV autopilot\n/auto status — Autopilot status\n/stopauto — Stop autopilot\n/cancel — Cancel your active download\n\nSend a JableTV or MissAV video URL to begin.",
     { parse_mode: "HTML" }
   );
 });
