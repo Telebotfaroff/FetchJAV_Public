@@ -399,7 +399,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
             const part = parts[partIndex];
             const partName = parts.length > 1
               ? file.title + " - Part " + (partIndex + 1) + " of " + parts.length + ".mp4"
-              : (String(file.path).split(/[\\/]/).pop() || file.title + ".mp4");
+              : file.title + ".mp4";
             await updateStatus(
               "☁️ <b>FETCHJAV</b>  <code>FILENEXT UPLOAD</code>\n" +
               "━━━━━━━━━━━━━━━━━━━━\n" +
