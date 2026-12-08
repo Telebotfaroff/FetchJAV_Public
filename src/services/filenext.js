@@ -97,9 +97,6 @@ export class FileNextClient {
     if (!info.isFile() || info.size <= 0) {
       throw new Error("FileNext upload file is empty or unavailable.");
     }
-    if (info.size > 2 * 1024 ** 3) {
-      throw new FileNextError("File exceeds FileNext's 2 GiB standard API upload limit.", { status: 413 });
-    }
     if (!this.keys.length) {
       throw new FileNextError("No FileNext API key configured. Add FileNext API keys in /settings.", { status: 401 });
     }
