@@ -1205,6 +1205,7 @@ async function runAuto(ctx, state) {
   const chatKey = String(ctx.chat.id);
   let scanned = 0, queued = 0, duplicates = 0, empty = 0;
   const visited = new Set();
+  const seenVideos = new Set();
   const dashboard = await ctx.reply(
     "🤖 <b>FETCHJAV AUTOPILOT STARTED</b>\n\nI'll randomly scan MissAV listing pages, skip upload-history duplicates, and feed new videos into your normal download/upload queues.\n\nUse /stopauto to stop.",
     { parse_mode: "HTML" }
@@ -1252,24 +1253,34 @@ async function runAuto(ctx, state) {
         if (!state.running || pageQueued >= AUTO_MAX_PER_PAGE) break;
         if (!video.url || !supportedUrl(video.url)) continue;
         const identity = identifyVideo(video.url);
-        if (activeCodes.has(identity.code)) { duplicates++; state.duplicates = duplicates; await refreshAutoDashboard(state); continue; }
-        let previous;
-        try { previous = await store.isUploaded(identity.code, video.url); }
-        catch (error) {
-          console.error("[FetchJAV][AUTO] History check failed; skipping safely:", error.message);
-          continue;
-        }
-        if (previous) { duplicates++; state.duplicates = duplicates; await refreshAutoDashboard(state); continue; }
+        const videoKey = identity.canonical_url || video.url;
+        if (seenVideos.has(videoKey)) continue;
+        seenVideos.add(videoKey);
+        try {
+          if (identity.code && activeCodes.has(identity.code)) {
+            duplicates++; state.duplicates = duplicates; await refreshAutoDashboard(state); continue;
+          }
+          const previous = await store.isUploaded(identity.code, video.url);
+          if (previous) {
+            duplicates++; state.duplicates = duplicates; await refreshAutoDashboard(state); continue;
+          }
 
-        const taskId = randomUUID();
-        sessions.set(taskId, {
-          chatId: ctx.chat.id, userId: ctx.from.id, url: video.url,
-          result: { title: video.title || identity.code, thumbnail: video.thumbnail || "", site: "MissAV" },
-          identity
-        });
-        await downloadAndDeliver(ctx, taskId, { acknowledge: false, autoState: state });
-        pageQueued++;
-        queued++;
+          const taskId = randomUUID();
+          sessions.set(taskId, {
+            chatId: ctx.chat.id, userId: ctx.from.id, url: video.url,
+            result: { title: video.title || identity.code || "MissAV video", thumbnail: video.thumbnail || "", site: "MissAV" },
+            identity
+          });
+          await downloadAndDeliver(ctx, taskId, { acknowledge: false, autoState: state });
+          pageQueued++;
+          queued++;
+        } catch (error) {
+          console.error("[FetchJAV][AUTO] Video skipped after per-item error:", video.url, error.message);
+          if (state.running) {
+            state.lastError = String(error.message || error).slice(0, 180);
+            await refreshAutoDashboard(state);
+          }
+        }
       }
       console.log("[FetchJAV][AUTO] Page scanned. queued=" + pageQueued +
         " total=" + queued + " duplicates=" + duplicates + " scanned_pages=" + scanned);
