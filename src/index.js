@@ -173,24 +173,49 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
       const now = Date.now();
       if (now - lastUpdate < 4000) return;
       lastUpdate = now;
+      const source = escapeHtml(new URL(session.url).hostname);
+      const title = escapeHtml(session.result.title || "Video download");
+      if (event.event === "phase") {
+        if (event.phase === "merging") {
+          const percent = event.total > 0
+            ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100))) : 0;
+          await updateStatus(
+            "🧩 <b>FETCHJAV</b>  <code>ASSEMBLING MP4</code>\\n" +
+            "━━━━━━━━━━━━━━━━━━━━\\n" +
+            "📄 <b>" + title + "</b>\\n\\n" +
+            "📊 <b>Assembly</b>  <code>" + percent + "%</code>\\n" +
+            "<code>" + progressBar(event.current, event.total) + "</code>\\n\\n" +
+            "🧩 <b>Segments</b>  <code>" + event.current.toLocaleString("en-US") +
+            " / " + event.total.toLocaleString("en-US") + "</code>\\n" +
+            "🌐 <b>Source</b>  <code>" + source + "</code>\\n" +
+            "━━━━━━━━━━━━━━━━━━━━\\n" +
+            "<i>Download finished. Combining segments into the MP4 now…</i>");
+        } else {
+          await updateStatus(
+            "🧩 <b>FETCHJAV</b>  <code>FINALIZING MP4</code>\\n" +
+            "━━━━━━━━━━━━━━━━━━━━\\n" +
+            "📄 <b>" + title + "</b>\\n\\n" +
+            "⚙️ Remuxing and preparing the final MP4…\\n" +
+            "📤 Upload will start automatically when ready.");
+        }
+        return;
+      }
       const percent = event.total > 0
         ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100)))
         : 0;
       const speed = event.speed > 0 ? formatBytes(event.speed) + "/s" : "Calculating…";
-      const source = escapeHtml(new URL(session.url).hostname);
-      const title = escapeHtml(session.result.title || "Video download");
       await updateStatus(
-        "🎬 <b>FETCHJAV</b>  <code>DOWNLOADING</code>\n" +
-        "━━━━━━━━━━━━━━━━━━━━\n" +
-        "📄 <b>" + title + "</b>\n\n" +
-        "📊 <b>Progress</b>  <code>" + percent + "%</code>\n" +
-        "<code>" + progressBar(event.current, event.total) + "</code>\n\n" +
+        "🎬 <b>FETCHJAV</b>  <code>DOWNLOADING</code>\\n" +
+        "━━━━━━━━━━━━━━━━━━━━\\n" +
+        "📄 <b>" + title + "</b>\\n\\n" +
+        "📊 <b>Progress</b>  <code>" + percent + "%</code>\\n" +
+        "<code>" + progressBar(event.current, event.total) + "</code>\\n\\n" +
         "🧩 <b>Segments</b>  <code>" + event.current.toLocaleString("en-US") +
-        " / " + event.total.toLocaleString("en-US") + "</code>\n" +
-        "⚡ <b>Speed</b>  <code>" + speed + "</code>\n" +
-        "🌐 <b>Source</b>  <code>" + source + "</code>\n" +
-        "━━━━━━━━━━━━━━━━━━━━\n" +
-        "<i>Download is running…</i>");
+        " / " + event.total.toLocaleString("en-US") + "</code>\\n" +
+        "⚡ <b>Speed</b>  <code>" + speed + "</code>\\n" +
+        "🌐 <b>Source</b>  <code>" + source + "</code>\\n" +
+        "━━━━━━━━━━━━━━━━━━━━\\n" +
+        "<i>Downloading video segments…</i>");
     });
     state.handle = handle;
     if (state.cancelled) handle.cancel();
