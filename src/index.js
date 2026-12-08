@@ -345,12 +345,12 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         split = await splitForTelegram(file.path, storage);
         const parts = split.parts;
         const sentMessages = [];
-        if (parts.length > 1) await updateStatus("✂️ <b>VIDEO SPLIT COMPLETE</b>\\n\\n📦 " + parts.length + " Telegram-safe parts created. Uploading sequentially…");
+        if (parts.length > 1) await updateStatus("✂️ <b>VIDEO SPLIT COMPLETE</b>\n\n📦 " + parts.length + " Telegram-safe parts created. Uploading sequentially…");
         for (let partIndex = 0; partIndex < parts.length; partIndex++) {
           const part = parts[partIndex];
           const partLabel = parts.length > 1 ? " · Part " + (partIndex + 1) + "/" + parts.length : "";
-          const partFileName = escapeHtml(String(part.path).split(/[\\\\/]/).pop() || "video.mp4");
-          await updateStatus("📤 <b>FETCHJAV</b>  <code>TELEGRAM UPLOAD" + partLabel + "</code>\\n━━━━━━━━━━━━━━━━━━━━\\n📁 <code>" + partFileName + "</code>\\n📦 Size: <b>" + formatBytes(part.size) + "</b>\\n\\n⏳ Preparing MTProto transfer…");
+          const partFileName = escapeHtml(String(part.path).split(/[\\/]/).pop() || "video.mp4");
+          await updateStatus("📤 <b>FETCHJAV</b>  <code>TELEGRAM UPLOAD" + partLabel + "</code>\n━━━━━━━━━━━━━━━━━━━━\n📁 <code>" + partFileName + "</code>\n📦 Size: <b>" + formatBytes(part.size) + "</b>\n\n⏳ Preparing MTProto transfer…");
           lastUpdate = Date.now(); lastBytes = 0; lastAt = lastUpdate;
           const sent = await uploader.upload({
             chatId: destination,
@@ -369,7 +369,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
               const actualTotal = total || part.size;
               const percent = actualTotal > 0 ? Math.max(0, Math.min(100, Math.floor(current / actualTotal * 100))) : 0;
               const eta = speed > 0 ? formatDuration((actualTotal - current) / speed) : "Calculating…";
-              await updateStatus("📤 <b>FETCHJAV</b>  <code>UPLOADING" + partLabel + "</code>\\n━━━━━━━━━━━━━━━━━━━━\\n📁 <code>" + partFileName + "</code>\\n📊 <b>Progress</b>  <code>" + percent + "%</code>\\n<code>" + progressBar(current, actualTotal) + "</code>\\n\\n📦 <b>Transferred</b>  <code>" + formatBytes(current) + " / " + formatBytes(actualTotal) + "</code>\\n⚡ <b>Speed</b>  <code>" + formatBytes(speed) + "/s</code>\\n⏱ <b>ETA</b>  <code>" + eta + "</code>\\n━━━━━━━━━━━━━━━━━━━━\\n<i>Uploading via WZGram MTProto…</i>");
+              await updateStatus("📤 <b>FETCHJAV</b>  <code>UPLOADING" + partLabel + "</code>\n━━━━━━━━━━━━━━━━━━━━\n📁 <code>" + partFileName + "</code>\n📊 <b>Progress</b>  <code>" + percent + "%</code>\n<code>" + progressBar(current, actualTotal) + "</code>\n\n📦 <b>Transferred</b>  <code>" + formatBytes(current) + " / " + formatBytes(actualTotal) + "</code>\n⚡ <b>Speed</b>  <code>" + formatBytes(speed) + "/s</code>\n⏱ <b>ETA</b>  <code>" + eta + "</code>\n━━━━━━━━━━━━━━━━━━━━\n<i>Uploading via WZGram MTProto…</i>");
               lastBytes = current; lastAt = now;
             }
           });
@@ -397,10 +397,10 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         if (split.cleanupDir) await rm(split.cleanupDir, { recursive: true, force: true }).catch(() => {});
         await unlink(file.path).catch(() => {});
         if (file.thumbnail) await unlink(file.thumbnail).catch(() => {});
-        await updateStatus("🎉 <b>FETCHJAV · DELIVERY COMPLETE</b>\\n\\n📄 " + escapeHtml(file.title) + "\\n📦 " + formatBytes(file.size) + (parts.length > 1 ? " · " + parts.length + " parts" : "") + "\\n🎞 " + file.width + "×" + file.height + "\\n⏱ Download: " + formatDuration(file.downloadSeconds) + "\\n⬆️ Upload: " + formatDuration((Date.now() - uploadStarted) / 1000) + "\\n🆔 Telegram messages: <code>" + escapeHtml(sentMessages.map(x => x ?? "sent").join(", ")) + "</code>\\n\\n🧹 Temporary files removed.");
+        await updateStatus("🎉 <b>FETCHJAV · DELIVERY COMPLETE</b>\n\n📄 " + escapeHtml(file.title) + "\n📦 " + formatBytes(file.size) + (parts.length > 1 ? " · " + parts.length + " parts" : "") + "\n🎞 " + file.width + "×" + file.height + "\n⏱ Download: " + formatDuration(file.downloadSeconds) + "\n⬆️ Upload: " + formatDuration((Date.now() - uploadStarted) / 1000) + "\n🆔 Telegram messages: <code>" + escapeHtml(sentMessages.map(x => x ?? "sent").join(", ")) + "</code>\n\n🧹 Temporary files removed.");
       } catch (error) {
         console.error("[FetchJAV] Telegram upload failed:", error);
-        await updateStatus("❌ <b>TELEGRAM UPLOAD FAILED</b>\\n\\n📄 " + escapeHtml(file.title) + "\\n💾 Original retained: <code>" + escapeHtml(file.path) + "</code>\\n\\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
+        await updateStatus("❌ <b>TELEGRAM UPLOAD FAILED</b>\n\n📄 " + escapeHtml(file.title) + "\n💾 Original retained: <code>" + escapeHtml(file.path) + "</code>\n\n<code>" + escapeHtml(String(error.message).slice(0, 600)) + "</code>");
       }
     });
   }).catch(async error => {
