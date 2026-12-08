@@ -1234,7 +1234,7 @@ async function runAuto(ctx, state) {
       const pageUrl = page <= 1 ? listing : listing + (listing.includes("?") ? "&" : "?") + "page=" + page;
       console.log("[FetchJAV][AUTO] Scanning " + pageUrl);
       let result;
-      try { result = await runFetchJav("list", pageUrl, storage).promise; }
+      try { result = await runFetchJav("list_page", pageUrl, storage).promise; }
       catch (error) {
         console.error("[FetchJAV][AUTO] Listing scan failed:", error.message);
         await sleep(2500);
