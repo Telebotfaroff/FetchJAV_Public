@@ -62,7 +62,9 @@ export class GitHubStore {
     return {
       download_workers: clampWorker(settings?.download_workers, 2),
       upload_workers: clampWorker(settings?.upload_workers, 2),
-      dump_channel: settings?.dump_channel ?? null
+      dump_channel: settings?.dump_channel ?? null,
+      upload_destination: settings?.upload_destination ?? "telegram",
+      filenext_chat: settings?.filenext_chat ?? null
     };
   }
   async saveWorkerSettings(settings) {
@@ -71,6 +73,8 @@ export class GitHubStore {
       download_workers: clampWorker(settings.download_workers, 2),
       upload_workers: clampWorker(settings.upload_workers, 2),
       dump_channel: settings.dump_channel ?? null,
+      upload_destination: ["telegram", "filenext", "both"].includes(settings.upload_destination) ? settings.upload_destination : "telegram",
+      filenext_chat: settings.filenext_chat ?? null,
       updated_at: settings.updated_at || new Date().toISOString()
     };
     return this.writeJson("fetchjav/settings.json", normalized, "FetchJAV: update worker settings");
