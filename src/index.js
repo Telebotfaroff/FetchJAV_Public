@@ -205,7 +205,7 @@ function listingMessage(url, batch, page) {
   const selected = batch.selectedIds?.size || 0;
   return "🎬 <b>MISSAV · BULK SELECTOR</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "🌐 <code>" + escapeHtml(new URL(url).pathname) + "</code>\n" +
-    "📄 Pages scanned  ·  <b>" + batch.pagesScanned + "</b>\n" +
+    "📄 Pages scanned  ·  <b>" + batch.pagesScanned + "</b>" + (batch.scanDone ? " / complete" : " / 300 · background") + "\n" +
     "🆕 New videos  ·  <b>" + batch.entries.length + "</b>\n" +
     "♻️ Duplicates  ·  <b>" + batch.duplicates + "</b>\n" +
     "☑️ Selected  ·  <b>" + selected + "</b>\n" +
@@ -345,7 +345,7 @@ async function refreshListingBatch(batchId, batch, force = false) {
 }
 async function inspectListing(ctx, url) {
   const status = await ctx.reply(
-    "🔎 <b>FETCHJAV · QUICK SCAN</b>\\n\\nFetching the first 2 pages now. The remaining pages will continue scanning in the background…",
+    "🔎 <b>FETCHJAV · QUICK SCAN</b>\n\nFetching the first 2 pages now. The remaining pages will continue scanning in the background…",
     { parse_mode: "HTML" }
   );
   let resolveInitial;
@@ -446,10 +446,10 @@ async function inspectListing(ctx, url) {
       if (now - lastScanEdit >= 3500 && !batch) {
         lastScanEdit = now;
         void safeEdit(ctx, status.message_id,
-          "🔎 <b>FETCHJAV · QUICK SCAN</b>\\n━━━━━━━━━━━━━━━━━━━━\\n" +
-          "🌐 <code>" + escapeHtml(new URL(url).hostname) + "</code>\\n" +
-          "📄 Page <b>" + event.page + "</b> / 300\\n" +
-          "🎬 Videos discovered: <b>" + event.found + "</b>\\n\\n" +
+          "🔎 <b>FETCHJAV · QUICK SCAN</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+          "🌐 <code>" + escapeHtml(new URL(url).hostname) + "</code>\n" +
+          "📄 Page <b>" + event.page + "</b> / 300\n" +
+          "🎬 Videos discovered: <b>" + event.found + "</b>\n\n" +
           "<i>Preparing the first 2 pages…</i>");
       }
     } else if (event.event === "listing_page") {
@@ -480,7 +480,7 @@ async function inspectListing(ctx, url) {
     await refreshListingBatch(batchId, batch, true);
     if (!batch.entries.length) {
       await batch.api.editMessageText(batch.chatId, batch.messageId,
-        "♻️ <b>SCAN COMPLETE · NO NEW VIDEOS</b>\\n\\nChecked <b>" +
+        "♻️ <b>SCAN COMPLETE · NO NEW VIDEOS</b>\n\nChecked <b>" +
         batch.pagesScanned + "</b> listing pages. All discovered videos are already in your upload history.",
         { parse_mode: "HTML" }).catch(() => {});
     }
@@ -488,7 +488,7 @@ async function inspectListing(ctx, url) {
     if (!batch) {
       try {
         await safeEdit(ctx, status.message_id,
-          "❌ <b>MISSAV LISTING FAILED</b>\\n\\n<code>" +
+          "❌ <b>MISSAV LISTING FAILED</b>\n\n<code>" +
           escapeHtml(String(error.message || error).slice(0, 600)) + "</code>");
       } catch {}
       if (!initialSettled) {
