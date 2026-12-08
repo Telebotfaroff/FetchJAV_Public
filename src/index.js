@@ -270,11 +270,10 @@ async function inspectUrl(ctx, url) {
       (result.estimated_size > 0 && result.estimated_size > 1_950_000_000
         ? "✂️ Telegram splitting will likely be required\n" : "") +
       "🟢 Link resolved successfully\n\nChoose Download to start.";
-    const qualityOptions = result.quality_options?.length ? result.quality_options : [{ value: "highest", label: "Best available" }];
-    const captionWithQuality = caption + "\n🎞 <b>Available qualities:</b> " +
-      qualityOptions.map(option => escapeHtml(option.label || option.value)).join(" · ") +
-      "\n\nChoose your quality to start downloading.";
-    const keyboard = qualityKeyboard(id, qualityOptions);
+    const selectedQuality = defaultQualityLabel(defaultQuality);
+    const captionWithQuality = caption + "\n🎞 <b>Default quality:</b> " + escapeHtml(selectedQuality) +
+      "\n\nTap Download to start immediately.";
+    const keyboard = new InlineKeyboard().text("⬇️ Download · " + selectedQuality, "download:" + id);
     if (result.thumbnail) {
       await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
       await ctx.replyWithPhoto(new InputFile(result.thumbnail), {
@@ -994,23 +993,7 @@ bot.callbackQuery(/^listcustom:/, async ctx => {
 bot.callbackQuery(/^download:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const taskId = ctx.callbackQuery.data.slice("download:".length);
-  await ctx.answerCallbackQuery({ text: "Checking available qualities…" });
-  try { await prepareQualitySelection(ctx, taskId); }
-  catch (error) {
-    console.error("[Telegram] Quality selection failed:", error);
-    await ctx.reply("❌ Could not load video qualities.\n\n" + String(error.message || error).slice(0, 500)).catch(() => {});
-  }
-});
-bot.callbackQuery(/^quality:/, async ctx => {
-  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
-  const [, taskId, quality] = ctx.callbackQuery.data.split(":");
-  const session = sessions.get(taskId);
-  if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id)
-    return ctx.answerCallbackQuery({ text: "This quality selection expired." });
-  const options = session.result?.quality_options || [{ value: "highest", label: "Best available" }];
-  if (!options.some(option => String(option.value) === quality))
-    return ctx.answerCallbackQuery({ text: "That quality is not available for this video." });
-  await downloadAndDeliver(ctx, taskId, { quality });
+  await downloadAndDeliver(ctx, taskId);
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
