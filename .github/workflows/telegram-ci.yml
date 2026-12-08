@@ -22,6 +22,8 @@ jobs:
           node --check src/index.js
           node --check src/services/fetchjav.js
           node --check src/services/wzgram.js
+          node --check src/services/github-store.js
+          node --check src/services/splitter.js
       - name: Check Python syntax
         run: |
           python -m py_compile worker/fetchjav_task.py worker/wzgram_uploader.py
