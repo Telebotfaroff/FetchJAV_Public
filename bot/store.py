@@ -172,6 +172,9 @@ class GitHubStore:
                     filenext_urls = list(record.get("filenext_share_urls") or [])
                     if result.get("filenext_url") and result["filenext_url"] not in filenext_urls:
                         filenext_urls.append(result["filenext_url"])
+                    filenext_ids = list(record.get("filenext_file_ids") or [])
+                    if result.get("filenext_file_id") and result["filenext_file_id"] not in filenext_ids:
+                        filenext_ids.append(result["filenext_file_id"])
                     record.update({
                         "schema_version": 1,
                         "source": source.upper(),
@@ -188,7 +191,7 @@ class GitHubStore:
                         "telegram_chat_id": result.get("telegram_chat_id") or record.get("telegram_chat_id"),
                         "telegram_message_id": message_id or record.get("telegram_message_id"),
                         "telegram_message_ids": telegram_ids,
-                        "filenext_file_ids": record.get("filenext_file_ids") or [],
+                        "filenext_file_ids": filenext_ids,
                         "filenext_share_urls": filenext_urls,
                         "filenext_chat_id": result.get("filenext_chat_id") or record.get("filenext_chat_id"),
                         "uploaded_at": now,
