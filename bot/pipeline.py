@@ -31,11 +31,12 @@ class FetchPipeline:
         self.storage = Path(settings.download_dir).resolve()
         self.storage.mkdir(parents=True, exist_ok=True)
         self.download_slots = asyncio.Semaphore(worker_settings["download_workers"])
+        self.assembly_slots = asyncio.Semaphore(worker_settings["assembly_workers"])
         self.upload_slots = asyncio.Semaphore(worker_settings["upload_workers"])
         self._active: dict[str, dict[str, Any]] = {}
         self._client: Client | None = None
         self._client_lock = asyncio.Lock()
-        self.file_next = FileNextClient()
+        self.file_next = FileNextClient(worker_settings.get("filenext_chunk_workers"))
 
     @property
     def active_count(self) -> int:
@@ -196,8 +197,9 @@ class FetchPipeline:
                 await status_message.edit_text(f"⬇️ <b>{safe_title[:180]}</b>\nDownloading video segments…")
                 await self._worker("download", url, job_dir, worker_env)
 
+            async with self.assembly_slots:
                 self._active[job_id]["stage"] = "assembling"
-                await status_message.edit_text(f"🧩 <b>{safe_title[:180]}</b>\nAssembling MP4…")
+                await status_message.edit_text(f"🧩 <b>{safe_title[:180]}</b>\\nAssembling MP4…")
                 assembled = await self._worker("assemble", url, job_dir, worker_env)
                 video_path = Path(str(assembled.get("path", ""))).resolve()
                 if not video_path.is_file() or video_path.stat().st_size <= 0:
