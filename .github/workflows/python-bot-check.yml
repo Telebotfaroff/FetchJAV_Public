@@ -28,6 +28,8 @@ jobs:
         run: |
           python -c 'import bot.main, M3U8Sites; print("Python bot and scraper imports: OK")'
       - name: Compile Python bot and scraper modules
-        run: python -m compileall -q bot worker M3U8Sites
+        run: |
+          python -m py_compile bot.py
+          python -m compileall -q bot worker M3U8Sites
       - name: Run core regression tests
         run: python -m unittest discover -s tests -p "test_python_bot_*.py" -v
