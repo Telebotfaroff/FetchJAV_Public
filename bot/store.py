@@ -150,7 +150,7 @@ class GitHubStore:
         if not safe_code:
             safe_code = "URL-" + hashlib.sha256(canonical.encode()).hexdigest()[:16].upper()
         source_key = source.lower()
-        record_path = f"{self.records_dir}/{source_key}-{safe_code}.json"
+        base_record_path = f"{self.records_dir}/{source_key}-{safe_code}.json"
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
         async with self._write_lock:
@@ -163,8 +163,21 @@ class GitHubStore:
                         index = {"schema_version": 1, "records": {}}
                     index.setdefault("schema_version", 1)
                     index.setdefault("records", {})
+                    record_path = base_record_path
                     existing, record_sha = await self._read_doc(session, record_path)
+                    if isinstance(existing, dict) and self.canonical_url(str(existing.get("canonical_url", ""))) != canonical:
+                        suffix = hashlib.sha256(canonical.encode()).hexdigest()[:10].upper()
+                        record_path = f"{self.records_dir}/{source_key}-{safe_code}-{suffix}.json"
+                        existing, record_sha = await self._read_doc(session, record_path)
                     record = existing if isinstance(existing, dict) else {}
+                    index_key = safe_code
+                    index_entry = index["records"].get(index_key)
+                    if isinstance(index_entry, dict) and self.canonical_url(str(index_entry.get("canonical_url", ""))) not in ("", canonical):
+                        index_key = f"{source.upper()}-{safe_code}"
+                        collision = index["records"].get(index_key)
+                        if isinstance(collision, dict) and self.canonical_url(str(collision.get("canonical_url", ""))) not in ("", canonical):
+                            suffix = hashlib.sha256(canonical.encode()).hexdigest()[:10].upper()
+                            index_key = f"{source.upper()}-{safe_code}-{suffix}"
                     telegram_ids = list(record.get("telegram_message_ids") or [])
                     message_id = result.get("telegram_message_id")
                     if message_id and message_id not in telegram_ids:
@@ -199,7 +212,7 @@ class GitHubStore:
                     try:
                         await self._put_json(session, record_path, record,
                                              "FetchJAV Python: save upload record", record_sha)
-                        index["records"][safe_code] = {
+                        index["records"][index_key] = {
                             "path": record_path,
                             "source": source.upper(),
                             "canonical_url": canonical,
