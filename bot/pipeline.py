@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
@@ -10,16 +11,18 @@ from pathlib import Path
 from typing import Any
 
 from wzgram import Client
+from bot.filenext import FileNextClient
 
 log = logging.getLogger("fetchjav.pipeline")
 
 
 class FetchPipeline:
-    """Python-native inspect → download → assemble → WZGram delivery pipeline."""
+    """Python-native inspect → download → assemble → Telegram/FileNext delivery."""
 
-    def __init__(self, settings, worker_settings: dict[str, Any]):
+    def __init__(self, settings, worker_settings: dict[str, Any], bot):
         self.settings = settings
         self.worker_settings = worker_settings
+        self.bot = bot
         self.root = Path(__file__).resolve().parent.parent
         self.storage = Path(settings.download_dir).resolve()
         self.storage.mkdir(parents=True, exist_ok=True)
@@ -28,6 +31,7 @@ class FetchPipeline:
         self._active: dict[str, dict[str, Any]] = {}
         self._client: Client | None = None
         self._client_lock = asyncio.Lock()
+        self.file_next = FileNextClient()
 
     @property
     def active_count(self) -> int:
@@ -48,16 +52,14 @@ class FetchPipeline:
                 log.info("WZGram MTProto client connected")
             return self._client
 
-    async def _worker(self, mode: str, url: str, directory: Path) -> dict[str, Any]:
+    async def _worker(self, mode: str, url: str, directory: Path,
+                      extra_env: dict[str, str] | None = None) -> dict[str, Any]:
         process = await asyncio.create_subprocess_exec(
-            os.getenv("PYTHON", "python3"),
-            "-u",
+            os.getenv("PYTHON", "python3"), "-u",
             str(self.root / "worker" / "fetchjav_task.py"),
-            mode,
-            url,
-            str(directory),
+            mode, url, str(directory),
             cwd=str(self.root),
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={**os.environ, **(extra_env or {}), "PYTHONUNBUFFERED": "1"},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -103,7 +105,41 @@ class FetchPipeline:
             for line in chunk.decode("utf-8", "replace").splitlines():
                 log.info("[worker] %s", line)
 
-    async def fetch_and_deliver(self, *, url: str, chat_id: int, status_message, caption: str = "") -> dict[str, Any]:
+    async def _send_telegram(self, video_path: Path, caption: str, thumbnail: str,
+                             metadata: dict[str, Any], chat_id: int) -> int | None:
+        client = await self._wzgram()
+        thumb_path = None
+        thumb = None
+        if thumbnail and Path(thumbnail).is_file():
+            try:
+                from PIL import Image
+                image = Image.open(thumbnail).convert("RGB")
+                image.thumbnail((320, 320))
+                handle = tempfile.NamedTemporaryFile(prefix="fetchjav-thumb-", suffix=".jpg", delete=False)
+                thumb_path = handle.name
+                handle.close()
+                image.save(thumb_path, "JPEG", quality=82, optimize=True)
+                thumb = thumb_path
+            except Exception:
+                log.exception("Thumbnail preparation failed; uploading without thumbnail")
+        try:
+            sent = await client.send_video(
+                chat_id=int(chat_id),
+                video=str(video_path),
+                caption=caption[:1024],
+                supports_streaming=True,
+                duration=int(metadata.get("duration") or 0),
+                width=int(metadata.get("width") or 0),
+                height=int(metadata.get("height") or 0),
+                thumb=thumb,
+            )
+            return getattr(sent, "id", None)
+        finally:
+            if thumb_path:
+                Path(thumb_path).unlink(missing_ok=True)
+
+    async def fetch_and_deliver(self, *, url: str, chat_id: int, status_message,
+                                caption: str = "") -> dict[str, Any]:
         job_id = f"{chat_id}:{asyncio.get_running_loop().time():.6f}"
         job_dir = self.storage / job_id.replace(":", "_")
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -114,76 +150,71 @@ class FetchPipeline:
                 await status_message.edit_text("🔎 <b>FETCHJAV</b>\nInspecting video page…")
                 info = await self._worker("inspect", url, job_dir)
                 title = str(info.get("title") or "FetchJAV video")
+                safe_title = html.escape(title)
                 thumbnail = str(info.get("thumbnail") or "")
-                quality = str(self.worker_settings.get("default_quality", "highest"))
-                os.environ["RESOLUTION"] = quality
-                os.environ["MAX_WORKERS_PER_VIDEO"] = str(self.worker_settings.get("segment_workers", 4))
+                worker_env = {
+                    "RESOLUTION": str(self.worker_settings.get("default_quality", "highest")),
+                    "MAX_WORKERS_PER_VIDEO": str(self.worker_settings.get("segment_workers", 4)),
+                }
 
                 self._active[job_id]["stage"] = "downloading"
-                await status_message.edit_text(
-                    f"⬇️ <b>{title[:180]}</b>\nDownloading video segments…"
-                )
-                await self._worker("download", url, job_dir)
+                await status_message.edit_text(f"⬇️ <b>{safe_title[:180]}</b>\nDownloading video segments…")
+                await self._worker("download", url, job_dir, worker_env)
 
                 self._active[job_id]["stage"] = "assembling"
-                await status_message.edit_text(
-                    f"🧩 <b>{title[:180]}</b>\nDownload complete. Assembling MP4…"
-                )
-                assembled = await self._worker("assemble", url, job_dir)
+                await status_message.edit_text(f"🧩 <b>{safe_title[:180]}</b>\nAssembling MP4…")
+                assembled = await self._worker("assemble", url, job_dir, worker_env)
                 video_path = Path(str(assembled.get("path", ""))).resolve()
                 if not video_path.is_file() or video_path.stat().st_size <= 0:
                     raise RuntimeError("Assembly did not produce a valid video file")
 
+            result: dict[str, Any] = {"title": title, "path": str(video_path)}
             async with self.upload_slots:
-                self._active[job_id]["stage"] = "uploading"
-                await status_message.edit_text(
-                    f"☁️ <b>{title[:180]}</b>\nUploading to Telegram…"
-                )
-                client = await self._wzgram()
-                thumb_path = None
-                thumb = None
-                if thumbnail and Path(thumbnail).is_file():
-                    try:
-                        from PIL import Image
-                        image = Image.open(thumbnail).convert("RGB")
-                        image.thumbnail((320, 320))
-                        handle = tempfile.NamedTemporaryFile(prefix="fetchjav-thumb-", suffix=".jpg", delete=False)
-                        thumb_path = handle.name
-                        handle.close()
-                        image.save(thumb_path, "JPEG", quality=82, optimize=True)
-                        thumb = thumb_path
-                    except Exception:
-                        log.exception("Thumbnail preparation failed; uploading without thumbnail")
-                try:
-                    sent = await client.send_video(
-                    chat_id=int(self.worker_settings.get("dump_channel") or chat_id),
-                    video=str(video_path),
-                    caption=(caption or title)[:1024],
-                    supports_streaming=True,
-                    duration=int(assembled.get("duration") or 0),
-                    width=int(assembled.get("width") or 0),
-                    height=int(assembled.get("height") or 0),
-                    thumb=thumb,
+                destination = str(self.worker_settings.get("upload_destination", "telegram")).lower()
+                dump_channel = self.worker_settings.get("dump_channel") or os.getenv("UPLOAD_CHAT_ID") or chat_id
+                if destination in ("telegram", "both"):
+                    self._active[job_id]["stage"] = "telegram_upload"
+                    await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading to Telegram…")
+                    result["telegram_message_id"] = await self._send_telegram(
+                        video_path, caption or title, thumbnail, assembled, int(dump_channel)
                     )
-                finally:
-                    if thumb_path:
-                        Path(thumb_path).unlink(missing_ok=True)
-                message_id = getattr(sent, "id", None)
-                await status_message.edit_text(
-                    f"✅ <b>{title[:180]}</b>\n"
-                    f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
-                    f"📨 Telegram message: <code>{message_id or 'sent'}</code>"
-                )
-                return {"title": title, "path": str(video_path), "message_id": message_id}
+
+                if destination in ("filenext", "both"):
+                    if not self.file_next.configured:
+                        raise RuntimeError("FileNext selected but FILENEXT_API_KEY(S) is not configured")
+                    card_chat = self.worker_settings.get("filenext_chat")
+                    if not card_chat or str(card_chat).lower() == "off":
+                        raise RuntimeError("Set filenext_chat in fetchjav/settings.json for FileNext link cards")
+                    self._active[job_id]["stage"] = "filenext_upload"
+                    await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading to FileNext…")
+                    uploaded = await self.file_next.upload(str(video_path))
+                    share_url = uploaded["share_url"]
+                    card = (
+                        "☁️ <b>FETCHJAV · FILENEXT VIDEO</b>\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n"
+                        f"🎬 {safe_title[:800]}\n"
+                        f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
+                        f"🔗 {html.escape(share_url)}"
+                    )
+                    sent_card = await self.bot.send_message(
+                        int(card_chat), card, disable_web_page_preview=False
+                    )
+                    result["filenext_url"] = share_url
+                    result["filenext_card_message_id"] = sent_card.message_id
+
+            await status_message.edit_text(
+                f"✅ <b>{safe_title[:180]}</b>\n"
+                f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
+                f"📨 Telegram: <code>{result.get('telegram_message_id') or 'not selected'}</code>\n"
+                f"🔗 FileNext: {html.escape(result.get('filenext_url') or 'not selected')}"
+            )
+            return result
         except Exception as exc:
             log.exception("Fetch/delivery failed for %s", url)
-            await status_message.edit_text(
-                "❌ <b>FetchJAV failed</b>\n<code>" + str(exc)[:700] + "</code>"
-            )
+            await status_message.edit_text("❌ <b>FetchJAV failed</b>\n<code>" + html.escape(str(exc)[:700]) + "</code>")
             raise
         finally:
             self._active.pop(job_id, None)
-            # Remove the per-job working directory after successful or failed delivery.
             shutil.rmtree(job_dir, ignore_errors=True)
 
     async def close(self) -> None:
