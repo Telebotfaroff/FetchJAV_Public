@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -139,7 +140,22 @@ class FetchPipeline:
                     f"☁️ <b>{title[:180]}</b>\nUploading to Telegram…"
                 )
                 client = await self._wzgram()
-                sent = await client.send_video(
+                thumb_path = None
+                thumb = None
+                if thumbnail and Path(thumbnail).is_file():
+                    try:
+                        from PIL import Image
+                        image = Image.open(thumbnail).convert("RGB")
+                        image.thumbnail((320, 320))
+                        handle = tempfile.NamedTemporaryFile(prefix="fetchjav-thumb-", suffix=".jpg", delete=False)
+                        thumb_path = handle.name
+                        handle.close()
+                        image.save(thumb_path, "JPEG", quality=82, optimize=True)
+                        thumb = thumb_path
+                    except Exception:
+                        log.exception("Thumbnail preparation failed; uploading without thumbnail")
+                try:
+                    sent = await client.send_video(
                     chat_id=int(self.worker_settings.get("dump_channel") or chat_id),
                     video=str(video_path),
                     caption=(caption or title)[:1024],
@@ -147,8 +163,11 @@ class FetchPipeline:
                     duration=int(assembled.get("duration") or 0),
                     width=int(assembled.get("width") or 0),
                     height=int(assembled.get("height") or 0),
-                    thumb=thumbnail or None,
-                )
+                    thumb=thumb,
+                    )
+                finally:
+                    if thumb_path:
+                        Path(thumb_path).unlink(missing_ok=True)
                 message_id = getattr(sent, "id", None)
                 await status_message.edit_text(
                     f"✅ <b>{title[:180]}</b>\n"
