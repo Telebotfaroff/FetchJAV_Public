@@ -13,6 +13,7 @@ from aiogram.types import BotCommand, Message
 
 from bot.config import Settings, apply_private_config
 from bot.store import GitHubStore
+from bot.pipeline import FetchPipeline
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -34,6 +35,7 @@ async def main() -> None:
     settings = Settings.from_env()
     worker_settings = await store.load_worker_settings()
     Path(settings.download_dir).mkdir(parents=True, exist_ok=True)
+    pipeline = FetchPipeline(settings, worker_settings)
 
     bot = Bot(
         settings.bot_token,
@@ -55,6 +57,25 @@ async def main() -> None:
             "The Python runtime foundation is active. Migration of the download and delivery "
             "handlers is being completed before this edition is used for production jobs."
         )
+
+    @dp.message(Command("fetch"))
+    async def fetch_command(message: Message) -> None:
+        if not is_allowed(message, settings):
+            await message.answer("Access denied.")
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts) < 2:
+            await message.answer("Usage: <code>/fetch https://jable.tv/…</code> or <code>/fetch https://missav.ws/…</code>")
+            return
+        url = parts[1].strip()
+        from urllib.parse import urlparse
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("http", "https") or not (host == "jable.tv" or host.endswith(".jable.tv") or host == "missav.ws"):
+            await message.answer("Unsupported URL. Supported sources: JableTV and MissAV.")
+            return
+        status_message = await message.answer("⏳ <b>FETCHJAV</b>\\nAdding job to queue…")
+        asyncio.create_task(pipeline.fetch_and_deliver(url=url, chat_id=message.chat.id, status_message=status_message))
 
     @dp.message(Command("help"))
     async def help_command(message: Message) -> None:
@@ -100,6 +121,7 @@ async def main() -> None:
     me = await bot.get_me()
     await bot.set_my_commands([
         BotCommand(command="start", description="Open FetchJAV"),
+        BotCommand(command="fetch", description="Fetch a video from a supported URL"),
         BotCommand(command="help", description="Show help"),
         BotCommand(command="status", description="Show runtime status"),
         BotCommand(command="settings", description="Show saved settings"),
@@ -109,6 +131,7 @@ async def main() -> None:
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        await pipeline.close()
         await bot.session.close()
 
 
