@@ -171,7 +171,8 @@ async def main() -> None:
 
     async def queue_listing_entries(batch: dict, indices: list[int]) -> None:
         queued = 0
-        for index in indices:
+        available = max(0, pipeline.max_pending_jobs - pipeline.active_count)
+        for index in indices[:available]:
             if index < 0 or index >= len(batch["entries"]) or index in batch["queued"]:
                 continue
             entry = batch["entries"][index]
