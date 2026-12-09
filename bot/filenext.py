@@ -15,12 +15,12 @@ class FileNextError(RuntimeError):
 class FileNextClient:
     """Async FileNext uploader supporting direct and signed multipart uploads."""
 
-    def __init__(self) -> None:
+    def __init__(self, chunk_workers: int | None = None) -> None:
         self.base = os.getenv("FILENEXT_API_BASE", "https://openfile.one/api/v1").rstrip("/")
         raw = os.getenv("FILENEXT_API_KEYS") or os.getenv("FILENEXT_API_KEY", "")
         self.keys = list(dict.fromkeys(x.strip() for x in raw.replace(";", ",").split(",") if x.strip()))
         self.timeout = aiohttp.ClientTimeout(total=float(os.getenv("FILENEXT_TIMEOUT_SECONDS", "900")))
-        self.chunk_workers = max(1, min(8, int(os.getenv("FILENEXT_CHUNK_WORKERS", "4"))))
+        self.chunk_workers = max(1, min(8, int(chunk_workers or os.getenv("FILENEXT_CHUNK_WORKERS", "4"))))
 
     @property
     def configured(self) -> bool:
