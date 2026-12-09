@@ -29,10 +29,11 @@ This is the Python-only BotNext deployment branch. The Node.js bot manifest has 
 - `/auto` — Start randomized MissAV Auto mode; `/auto status` shows progress.
 - `/stopauto` — Stop further scans while queued jobs finish.
 - `/settings` — Change delivery, quality and worker limits.
+- `/setdumpchannel -100…` — Set the Telegram video dump channel; use `off` to deliver to the requesting chat.
 - `/setfilenextchat -100…` — Set the channel where FileNext link cards are posted. The bot must be an administrator there. Use `off` to post cards in the requesting chat.
 - `/help` — Command help.
 
-The Telegram dump destination is read from `dump_channel` in `fetchjav/settings.json` (or `UPLOAD_CHAT_ID`). FileNext cards use `filenext_chat`; `off` means the requesting chat.
+The Telegram dump destination is read from `dump_channel` in `fetchjav/settings.json` (or `UPLOAD_CHAT_ID`) and can be changed with `/setdumpchannel`. FileNext cards use `filenext_chat`; `off` means the requesting chat.
 
 ## Existing private database layout
 
