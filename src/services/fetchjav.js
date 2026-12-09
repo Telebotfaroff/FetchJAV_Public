@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createWriteStream, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 export function runFetchJav(mode, url, outputDir, onEvent = () => {}, options = {}) {
@@ -14,6 +15,12 @@ export function runFetchJav(mode, url, outputDir, onEvent = () => {}, options = 
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
+
+  const logDir = resolve(process.env.LOG_DIR || "./logs");
+  mkdirSync(logDir, { recursive: true });
+  const workerLog = createWriteStream(resolve(logDir, "download-worker.log"), { flags: "a" });
+  workerLog.on("error", error => process.stderr.write("[FetchJAV] Could not write download log: " + error.message + "\n"));
+  workerLog.write("\n--- FetchJAV " + mode + " started " + new Date().toISOString() + " ---\n");
 
   let buffer = "";
   let settled = false;
@@ -43,7 +50,7 @@ export function runFetchJav(mode, url, outputDir, onEvent = () => {}, options = 
           }
         } catch (error) {
           if (error instanceof SyntaxError) {
-            console.error("[FetchJAV worker stdout]", line);
+            workerLog.write("[worker stdout] " + line + "\n");
           } else {
             fail(error);
           }
@@ -54,10 +61,12 @@ export function runFetchJav(mode, url, outputDir, onEvent = () => {}, options = 
     child.stderr.on("data", chunk => {
       stderr += chunk;
       if (stderr.length > 12000) stderr = stderr.slice(-12000);
-      process.stderr.write("[FetchJAV] " + chunk);
+      workerLog.write(chunk);
     });
     child.on("error", fail);
     child.on("close", code => {
+      workerLog.write("\n--- FetchJAV worker exited with code " + code + " at " + new Date().toISOString() + " ---\n");
+      workerLog.end();
       if (settled) return;
       if (code === 0) fail(new Error("FetchJAV worker exited without a result"));
       else fail(new Error("FetchJAV worker exited (" + code + "). " + stderr.slice(-1200)));
