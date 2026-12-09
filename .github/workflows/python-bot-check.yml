@@ -7,13 +7,18 @@ on:
     branches: [py]
 
 jobs:
-  syntax:
+  python-bot:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile Python bot and worker modules
+      - name: Install runtime dependencies
         run: |
-          python -m compileall -q bot worker M3U8Sites
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-bot.txt
+      - name: Compile Python bot and scraper modules
+        run: python -m compileall -q bot worker M3U8Sites
+      - name: Run core regression tests
+        run: python -m unittest discover -s tests -p "test_python_bot_*.py" -v
