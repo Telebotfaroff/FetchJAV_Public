@@ -612,10 +612,12 @@ async def main() -> None:
             "📊 <b>FETCHJAV · PYTHON RUNTIME</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             f"⬇️ Download workers: <b>{worker_settings['download_workers']}/3</b>\n"
+            f"🧩 Assembly workers: <b>{worker_settings['assembly_workers']}/3</b>\n"
             f"⬆️ Upload workers: <b>{worker_settings['upload_workers']}/3</b>\n"
             f"🧵 Segments/video: <b>{worker_settings['segment_workers']}/16</b>\n"
             f"🎞 Quality: <b>{worker_settings['default_quality']}</b>\n"
-            f"⚙️ Active jobs: <b>{pipeline.active_count}</b>"
+            f"🤖 Auto mode: <b>{'Running' if auto_runs.get(message.chat.id, {}).get('running') else 'Stopped'}</b>\n"
+            f"⚙️ Active jobs: <b>{pipeline.active_count}/{pipeline.max_pending_jobs}</b>"
         )
 
     @dp.message(Command("settings"))
