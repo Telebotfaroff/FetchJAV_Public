@@ -5,10 +5,13 @@ import html
 import json
 import logging
 import os
+import hashlib
+import re
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from wzgram import Client
 from bot.filenext import FileNextClient
@@ -19,10 +22,11 @@ log = logging.getLogger("fetchjav.pipeline")
 class FetchPipeline:
     """Python-native inspect → download → assemble → Telegram/FileNext delivery."""
 
-    def __init__(self, settings, worker_settings: dict[str, Any], bot):
+    def __init__(self, settings, worker_settings: dict[str, Any], bot, store=None):
         self.settings = settings
         self.worker_settings = worker_settings
         self.bot = bot
+        self.store = store
         self.root = Path(__file__).resolve().parent.parent
         self.storage = Path(settings.download_dir).resolve()
         self.storage.mkdir(parents=True, exist_ok=True)
@@ -36,6 +40,27 @@ class FetchPipeline:
     @property
     def active_count(self) -> int:
         return len(self._active)
+
+    @staticmethod
+    def _identity(url: str, info: dict[str, Any] | None = None) -> tuple[str, str]:
+        host = (urlparse(url).hostname or "").lower()
+        source = "JABLE" if "jable.tv" in host else "MISSAV"
+        slug = urlparse(url).path.rstrip("/").split("/")[-1]
+        match = re.search(r"[A-Za-z]{2,10}-?\d{2,5}", slug)
+        code = str((info or {}).get("code") or (match.group(0) if match else "")).upper()
+        if not code:
+            code = "URL-" + hashlib.sha256(url.split("?")[0].rstrip("/").encode()).hexdigest()[:16].upper()
+        return code, source
+
+    async def _save_history(self, *, code: str, source: str, url: str, title: str,
+                            metadata: dict[str, Any], result: dict[str, Any],
+                            destination: str) -> None:
+        if self.store is None:
+            return
+        await self.store.record_upload(
+            code=code, source=source, url=url, title=title,
+            metadata=metadata, result=result, upload_destination=destination,
+        )
 
     async def _wzgram(self) -> Client:
         async with self._client_lock:
@@ -140,6 +165,16 @@ class FetchPipeline:
 
     async def fetch_and_deliver(self, *, url: str, chat_id: int, status_message,
                                 caption: str = "") -> dict[str, Any]:
+        code, source = self._identity(url)
+        if self.store is not None:
+            existing = await self.store.find_existing(code, url)
+            if existing:
+                prior_title = html.escape(str(existing.get("title") or code))
+                await status_message.edit_text(
+                    f"ℹ️ <b>Already in FetchJAV history</b>\n{prior_title}\n"
+                    f"Code: <code>{html.escape(code)}</code>"
+                )
+                return {"duplicate": True, "code": code, "record": existing}
         job_id = f"{chat_id}:{asyncio.get_running_loop().time():.6f}"
         job_dir = self.storage / job_id.replace(":", "_")
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -178,6 +213,11 @@ class FetchPipeline:
                     result["telegram_message_id"] = await self._send_telegram(
                         video_path, caption or title, thumbnail, assembled, int(dump_channel)
                     )
+                    result["telegram_chat_id"] = int(dump_channel)
+                    await self._save_history(
+                        code=code, source=source, url=url, title=title,
+                        metadata=assembled, result=result, destination=destination,
+                    )
 
                 if destination in ("filenext", "both"):
                     if not self.file_next.configured:
@@ -201,6 +241,11 @@ class FetchPipeline:
                     )
                     result["filenext_url"] = share_url
                     result["filenext_card_message_id"] = sent_card.message_id
+                    result["filenext_chat_id"] = int(card_chat)
+                    await self._save_history(
+                        code=code, source=source, url=url, title=title,
+                        metadata=assembled, result=result, destination=destination,
+                    )
 
             await status_message.edit_text(
                 f"✅ <b>{safe_title[:180]}</b>\n"
