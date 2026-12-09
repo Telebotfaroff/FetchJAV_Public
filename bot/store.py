@@ -128,9 +128,11 @@ class GitHubStore:
         records = index.get("records", {}) if isinstance(index, dict) else {}
         canonical = self.canonical_url(url)
         entry = records.get(code)
+        if entry and self.canonical_url(str(entry.get("canonical_url", ""))) != canonical:
+            entry = None
         if entry is None:
             entry = next((item for item in records.values()
-                          if self.canonical_url(str(item.get("canonical_url", ""))) == canonical), None)
+                          if isinstance(item, dict) and self.canonical_url(str(item.get("canonical_url", ""))) == canonical), None)
         if not entry:
             return None
         path = entry.get("path")
