@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { Bot, InlineKeyboard, InputFile } from "grammy";
 import PQueue from "p-queue";
-import { mkdir, unlink, rm } from "node:fs/promises";
+import { mkdir, unlink, rm, appendFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { runFetchJav } from "./services/fetchjav.js";
@@ -913,6 +913,24 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           "⏱ Total: " + formatDuration((Date.now() - uploadStarted) / 1000) + "\n\n🧹 Temporary files removed.");
       } catch (error) {
         console.error("[FetchJAV] Delivery failed:", error);
+        const diagnosticDir = resolve(process.env.LOG_DIR || "./logs");
+        const diagnostic = [
+          "",
+          "============================================================",
+          "Time: " + new Date().toISOString(),
+          "Title: " + String(file.title || "Unknown"),
+          "Source: " + String(session.url || "Unknown"),
+          "File: " + String(file.path || "Unknown"),
+          "Size: " + String(file.size || "Unknown"),
+          "Telegram destination: " + String(telegramDestination),
+          "Telegram parts completed: " + sentMessages.length,
+          "FileNext uploads completed: " + fileNextResults.length,
+          "Error: " + String(error?.stack || error?.message || error)
+        ].join("\n") + "\n";
+        await mkdir(diagnosticDir, { recursive: true }).catch(() => {});
+        await appendFile(resolve(diagnosticDir, "telegram-upload.log"), diagnostic).catch(logError =>
+          console.error("[FetchJAV] Could not write upload diagnostic:", logError)
+        );
         const partial = (doTelegram && sentMessages.length ? "Telegram completed for " + sentMessages.length + " part(s). " : "") +
           (doFileNext && fileNextResults.length ? "FileNext upload completed. " : "");
         await updateStatus(
