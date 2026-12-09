@@ -44,6 +44,7 @@ const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x 
 const sessions = new Map();
 const listingBatches = new Map();
 const pendingListingCounts = new Map();
+const pendingMissavSearches = new Set();
 const pendingDumpChannels = new Set();
 const pendingFileNextChats = new Set();
 const pendingFileNextKeys = new Set();
@@ -132,8 +133,9 @@ function listingKeyboard(batchId, batch, page) {
   for (let i = 0; i < visible.length; i++) {
     const entry = visible[i];
     const selected = batch.selectedIds?.has(entry.id);
-    const label = (selected ? "☑ " : "＋ ") + String(entry.code || "Video").slice(0, 18);
-    keyboard.text(label, "lt:" + batchId + ":" + (start + i)).row();
+    const label = (selected ? "☑ " : "＋ ") + String(entry.code || "Video").slice(0, 15);
+    keyboard.text("⬇️ " + String(entry.code || "Video").slice(0, 12), "listdownload:" + batchId + ":" + (start + i))
+      .text(label, "lt:" + batchId + ":" + (start + i)).row();
   }
   const pages = Math.max(1, Math.ceil(batch.entries.length / LISTING_PAGE_SIZE));
   if (pages > 1) {
@@ -203,10 +205,13 @@ function listingMessage(url, batch, page) {
     "\n   <code>" + escapeHtml(entry.code || "VIDEO") + "</code>" +
     (batch.selectedIds?.has(entry.id) ? "  ☑ <b>Selected</b>" : ""));
   const selected = batch.selectedIds?.size || 0;
-  return "🎬 <b>MISSAV · BULK SELECTOR</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+  const heading = batch.searchQuery ? "🔎 <b>MISSAV · SEARCH RESULTS</b>" : "🎬 <b>MISSAV · BULK SELECTOR</b>";
+  return heading + "\n━━━━━━━━━━━━━━━━━━━━\n" +
+    (batch.searchQuery ? "🔍 Query  ·  <b>" + escapeHtml(batch.searchQuery) + "</b> · " + escapeHtml(batch.searchType || "search") + "\n" : "") +
     "🌐 <code>" + escapeHtml(new URL(url).pathname) + "</code>\n" +
     "📄 Pages scanned  ·  <b>" + batch.pagesScanned + "</b>" + (batch.scanDone ? " / complete" : " / 300 · background") + "\n" +
-    "🆕 New videos  ·  <b>" + batch.entries.length + "</b>\n" +
+    "📚 Posts found  ·  <b>" + (batch.entries.length + batch.duplicates) + "</b>\n" +
+    "🆕 New videos  ·  <b>" + batch.entries.length + "</b>\n"
     "♻️ Duplicates  ·  <b>" + batch.duplicates + "</b>\n" +
     "☑️ Selected  ·  <b>" + selected + "</b>\n" +
     "━━━━━━━━━━━━━━━━━━━━\n" +
@@ -337,9 +342,11 @@ async function refreshListingBatch(batchId, batch, force = false) {
     batch.refreshing = false;
   }
 }
-async function inspectListing(ctx, url) {
+async function inspectListing(ctx, url, search = null) {
   const status = await ctx.reply(
-    "🔎 <b>FETCHJAV · QUICK SCAN</b>\n\nFetching the first 2 pages now. The remaining pages will continue scanning in the background…",
+    search
+      ? "🔎 <b>MISSAV · SEARCHING</b>\n\nSearching <b>" + escapeHtml(search.query) + "</b>. Fetching the first 2 pages; remaining pages will scan in the background…"
+      : "🔎 <b>FETCHJAV · QUICK SCAN</b>\n\nFetching the first 2 pages now. The remaining pages will continue scanning in the background…",
     { parse_mode: "HTML" }
   );
   let resolveInitial;
@@ -370,6 +377,7 @@ async function inspectListing(ctx, url) {
       chatId: ctx.chat.id, userId: ctx.from.id, entries: [],
       selectedIds: new Set(), pagesScanned: pagesProcessed, duplicates: 0,
       url, messageId: status.message_id, api: ctx.api, scanDone: false,
+      searchQuery: search?.query || "", searchType: search?.type || "",
       currentPage: 0, lastEditAt: 0, refreshing: false, refreshTimer: null
     };
     listingBatches.set(batchId, batch);
@@ -497,6 +505,15 @@ async function inspectListing(ctx, url) {
   });
 
   await initialReady;
+}
+async function startMissavSearch(ctx, rawQuery) {
+  const query = String(rawQuery || "").trim().toUpperCase();
+  if (!/^[A-Z]{2,12}(?:-\d{2,10})?$/.test(query)) {
+    return ctx.reply("❌ Invalid search format. Use a prefix like <code>ABF</code> or a video code like <code>ABF-389</code>.", { parse_mode: "HTML" });
+  }
+  const type = query.includes("-") ? "video-code" : "prefix";
+  const url = "https://missav.ai/search/" + encodeURIComponent(query);
+  return inspectListing(ctx, url, { query, type });
 }
 async function inspectUrl(ctx, url) {
   if (isMissAVListing(url)) return inspectListing(ctx, url);
@@ -933,10 +950,24 @@ bot.command("start", async ctx => {
   if (!allowed(ctx)) return ctx.reply("Access denied.");
   await ctx.reply(mainMenuText(), { parse_mode: "HTML", reply_markup: mainMenuKeyboard() });
 });
+bot.command("search", async ctx => {
+  if (!allowed(ctx)) return ctx.reply("Access denied.");
+  const query = String(ctx.match || "").trim();
+  if (query) return startMissavSearch(ctx, query);
+  pendingMissavSearches.add(String(ctx.from.id));
+  await ctx.reply(
+    "🔎 <b>MISSAV ADVANCED SEARCH</b>\n\n" +
+    "Send a video code or prefix:\n" +
+    "• <code>ABF-389</code> — search a specific video code\n" +
+    "• <code>ABF</code> — search the complete code prefix and scan its pages\n\n" +
+    "The results include individual download buttons, download all, and custom quantity.",
+    { parse_mode: "HTML" }
+  );
+});
 bot.command("help", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(
-    "<b>FETCHJAV COMMANDS</b>\n/start — Open bot\n/help — Help\n/status — Queue status\n/settings — Configure workers and upload destinations\n/auto — Start random MissAV autopilot\n/auto status — Autopilot status\n/stopauto — Stop autopilot\n/cancel — Cancel your active download\n\nSend a JableTV or MissAV video URL to begin.",
+    "<b>FETCHJAV COMMANDS</b>\n/start — Open bot\n/search — Search MissAV by code or prefix\n/help — Help\n/status — Queue status\n/settings — Configure workers and upload destinations\n/auto — Start random MissAV autopilot\n/auto status — Autopilot status\n/stopauto — Stop autopilot\n/cancel — Cancel your active download\n\nSend a JableTV or MissAV video URL to begin.",
     { parse_mode: "HTML" }
   );
 });
@@ -1404,6 +1435,18 @@ bot.command("cancel", async ctx => {
   task.handle?.cancel();
   await ctx.reply("🛑 Cancellation requested. Any completed segments are kept for retry.");
 });
+bot.callbackQuery(/^listdownload:/, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const match = ctx.callbackQuery.data.match(/^listdownload:([^:]+):(\d{1,4})$/);
+  const batch = listingBatches.get(match?.[1]);
+  if (!batch || batch.chatId !== ctx.chat.id || batch.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This search result expired." });
+  const entry = batch.entries[Number(match[2])];
+  if (!entry || !sessions.has(entry.id))
+    return ctx.answerCallbackQuery({ text: "Video is no longer available." });
+  await ctx.answerCallbackQuery({ text: "Starting individual download…" });
+  await downloadAndDeliver(ctx, entry.id);
+});
 bot.callbackQuery(/^lt:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const match = ctx.callbackQuery.data.match(/^lt:([^:]+):(\d{1,4})$/);
@@ -1497,6 +1540,10 @@ bot.callbackQuery(/^download:/, async ctx => {
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
+  if (pendingMissavSearches.has(String(ctx.from.id))) {
+    pendingMissavSearches.delete(String(ctx.from.id));
+    return startMissavSearch(ctx, ctx.message.text);
+  }
   if (pendingFileNextKeys.has(String(ctx.from.id))) {
     pendingFileNextKeys.delete(String(ctx.from.id));
     const rawKeys = ctx.message.text.trim();
@@ -1600,6 +1647,7 @@ console.log("[FetchJAV] Upload workers: " + uploadQueue.concurrency + "/3 (defau
 const me = await bot.api.getMe();
 await bot.api.setMyCommands([
   { command: "start", description: "Open FetchJAV" },
+  { command: "search", description: "Search MissAV by video code or prefix" },
   { command: "help", description: "Show help" },
   { command: "status", description: "Queue status" },
   { command: "settings", description: "Configure workers and dump channel" },
