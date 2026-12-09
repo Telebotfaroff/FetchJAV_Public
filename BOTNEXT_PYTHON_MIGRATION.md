@@ -1,109 +1,60 @@
-# FetchJAV Python migration for BotNext
+# FetchJAV Python migration — BotNext
 
-The `py` branch is an isolated Python deployment track. The existing `main` branch is unchanged.
+The Python deployment lives on branch `py`. The existing `main` branch is untouched.
 
-## Configuration from the private GitHub repository
+## Uses your existing private Database repository
 
-BotNext does not need the Telegram bot token, Telegram API credentials, channel IDs, or FileNext API keys entered individually. The bot loads them at startup from the private `gitroff/Database` repository.
+The supplied `gitroff/Database` archive already has the correct data files. No new `fetchjav/secrets.json` or `fetchjav/bot.json` is required.
 
-### 1. BotNext environment variables
+The Python bot reads:
+- `config/secrets.json` — shared credentials and Telegram admin IDs.
+- `fetchjav/settings.json` — FetchJAV worker and delivery settings.
+- `fetchjav/index.json` and `fetchjav/records/*` — existing FetchJAV upload index/history. The current Python bot does not yet write this history; that integration remains a follow-up.
 
-Set only these required bootstrap values in BotNext:
+The root `config/bot.json` is the TMJDLC worker configuration, so FetchJAV deliberately does not treat it as its own bot settings file.
 
-- `GITHUB_TOKEN` — fine-grained GitHub token with **Contents: Read and write** access to `gitroff/Database`.
-- `GITHUB_DATA_REPO=gitroff/Database`
-- `GITHUB_DATA_BRANCH=main`
-- `GITHUB_CONFIG_PATH=fetchjav`
+## BotNext environment
 
-The GitHub token is the bootstrap credential and must remain in BotNext's secret/environment settings. Do not commit it to either repository. The bot needs write access because settings/state persistence uses the GitHub Contents API.
+Set these values in BotNext's environment/secret settings:
 
-Optional:
-- `DOWNLOAD_DIR=./downloads`
-- `PYTHON=python3`
-- `LOG_LEVEL=INFO`
-
-### 2. Private repository layout
-
-Create these files in the private database repository:
-
-```text
-gitroff/Database/
-└── fetchjav/
-    ├── secrets.json
-    ├── bot.json
-    └── settings.json
+```env
+GITHUB_TOKEN=
+GITHUB_DATA_REPO=gitroff/Database
+GITHUB_DATA_BRANCH=main
+GITHUB_SECRETS_PATH=config/secrets.json
+GITHUB_SETTINGS_PATH=fetchjav/settings.json
 ```
 
-Use the templates in `config-templates/` as a starting point. Copy the JSON content into the corresponding files in the private repository and replace the blank/example values.
+Create a fine-grained GitHub token limited to the private `gitroff/Database` repository with **Contents: Read and write** permission. Read access loads configuration; write access is needed when FetchJAV saves settings. Keep this bootstrap token in BotNext, never in the public FetchJAV repository or in the private file it unlocks.
 
-**fetchjav/secrets.json** — credentials:
-- `bot_token`
-- `api_id`
-- `api_hash`
-- `filenext_api_key` or `filenext_api_keys`
-- optional `filenext_api_base`
+## Existing JSON keys recognized
 
-**fetchjav/bot.json** — bot access and routing:
-- `allowed_users`: array of Telegram numeric user IDs.
-- `upload_chat_id`: Telegram dump channel ID.
+From `config/secrets.json`:
+- `TG_BOT_TOKEN` → Telegram bot token
+- `TG_API_ID` → Telegram API ID
+- `TG_API_HASH` → Telegram API hash
+- `TG_ADMIN_IDS` → allowed Telegram user IDs
+- `FILENEXT_API_KEYS` → FileNext API key pool
 
-**fetchjav/settings.json** — runtime behavior:
-- `download_workers` (1–3)
-- `assembly_workers` (1–3)
-- `upload_workers` (1–3)
-- `segment_workers` (1–16)
-- `default_quality`
-- `dump_channel`
-- `upload_destination`: `telegram`, `filenext`, or `both`
-- `filenext_chat`: destination for the FileNext link card, or `off`
+From `fetchjav/settings.json`:
+- `download_workers`, `assembly_workers`, `upload_workers`
+- `segment_workers`, `filenext_chunk_workers`
+- `default_quality`, `dump_channel`, `upload_destination`, `filenext_chat`
 
-The loader also supports the earlier `config/secrets.json` and `config/bot.json` locations as a fallback. New deployments should use `fetchjav/`.
+The settings loader preserves the existing values and clamps worker counts to supported limits.
 
-### 3. Deploy on BotNext
+## Deploy
 
 - Repository: `Telebotfaroff/FetchJAV_Public`
 - Branch: `py`
 - Runtime: Python 3.12
-- Install command: `pip install -r requirements-bot.txt`
-- Start command: `python bot.py`
+- Install: `pip install -r requirements-bot.txt`
+- Start: `python bot.py`
 
-BotNext must provide `ffmpeg` and `ffprobe` on PATH for video assembly.
+BotNext must have `ffmpeg` and `ffprobe` available on PATH for media assembly.
 
-### 4. Security and startup behavior
+## Important
 
-- Never put the GitHub token in the public FetchJAV repository.
-- Keep the database repository private.
-- The GitHub token must be scoped to the database repository only.
-- Missing JSON files use defaults where possible; missing required Telegram credentials stop startup with a clear configuration error.
-- Configuration is loaded on process startup. Restart the BotNext service after changing credentials or bot access settings.
-- Settings writes are committed back to `fetchjav/settings.json`.
-
-## Current Python runtime
-
-- Python 3.12 + aiogram 3 polling bot.
-- Existing Python scraper modules and FetchJAV task adapter.
-- WZGram MTProto delivery with streaming attributes, duration, dimensions and thumbnail.
-- Async GitHub JSON configuration/settings store.
-- Telegram, FileNext, or both delivery destinations.
-- Per-job worker environment is isolated so concurrent tasks cannot overwrite one another's quality/segment settings.
-
-## Commands currently implemented
-
-- `/start`, `/help`
-- `/fetch URL` — direct JableTV or MissAV video page
-- `/status`
-- `/settings` — currently read-only
-
-## Important deployment checks
-
-1. Test with one short video first. Confirm the Telegram video has a thumbnail, duration and dimensions.
-2. Test FileNext routing separately if enabled.
-3. Do not run the same Telegram bot token in Colab and BotNext at the same time. Stop the old polling process before starting BotNext.
-
-## Still not at full feature parity
-
-The Python bot is a deployable foundation, not yet a complete replacement for every Node bot feature. Interactive settings keyboards, MissAV prefix/code search and bulk listing selector, persistent upload history/duplicate checks, cancellation controls, Auto mode, and the full live batch dashboard still need to be ported and integration-tested. Keep production on the current main/Colab setup until those are verified.
-
-## CI
-
-`.github/workflows/python-bot-check.yml` compiles the Python bot, worker and scraper modules on pushes to `py`. A syntax pass does not prove BotNext runtime, Telegram, WZGram or FileNext connectivity.
+- Stop the Colab polling process before starting BotNext with the same Telegram token.
+- Test with one short video first and verify the Telegram thumbnail, duration and streaming metadata.
+- The Python branch remains a limited migration foundation. Search/prefix flows, bulk selection, cancellation, persistent FetchJAV upload-history writes, full settings controls and batch dashboard still require porting and integration tests.
