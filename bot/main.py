@@ -75,7 +75,7 @@ async def main() -> None:
             await message.answer("Unsupported URL. Supported sources: JableTV and MissAV.")
             return
         status_message = await message.answer("⏳ <b>FETCHJAV</b>\\nAdding job to queue…")
-        asyncio.create_task(pipeline.fetch_and_deliver(url=url, chat_id=message.chat.id, status_message=status_message))
+        async def run_job() -> None:\n            try:\n                await pipeline.fetch_and_deliver(url=url, chat_id=message.chat.id, status_message=status_message)\n            except Exception:\n                log.exception("Background fetch job failed: %s", url)\n\n        asyncio.create_task(run_job())
 
     @dp.message(Command("help"))
     async def help_command(message: Message) -> None:
