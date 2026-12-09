@@ -1,89 +1,88 @@
-# FetchJAV Public
+# FetchJAV — Python Telegram Bot
 
-FetchJAV downloader with a Telegram bot interface. The Telegram bot currently accepts tested JableTV and MissAV video-page URLs.
+This is the Python-only BotNext deployment branch. The Node.js bot manifest has been removed from this branch; the existing `main` branch is unchanged.
 
-## Telegram bot
+## Features
 
-The bot uses:
-- grammY (Telegram Bot API) for commands, inline buttons and long polling
-- The existing FetchJAV Python downloader for extraction and downloading
-- WZGram (MTProto) for large Telegram video uploads with streaming metadata and thumbnails
-- Two concurrent download workers and two concurrent upload workers by default, with independent limits configurable up to three each
+- Telegram bot using aiogram 3 and long polling.
+- JableTV and MissAV direct video-page downloads.
+- MissAV code/prefix search with paginated results.
+- MissAV listing scan with individual download and multi-select/bulk queue actions.
+- FetchJAV's Python M3U8 downloader for inspect, segment download and MP4 assembly.
+- WZGram MTProto Telegram video upload with thumbnail, duration, dimensions and streaming metadata.
+- Telegram dump channel plus a separate FileNext share-card destination.
+- FileNext direct upload for smaller files and signed multipart upload for larger files.
+- Duplicate detection against the existing private GitHub upload index.
+- Persistent upload records written to the existing database schema.
+- Live controls for delivery destination, quality, download/assembly/upload workers, segment workers and FileNext chunk workers.
+- Bounded pending queue and temporary-file cleanup.
 
-### Commands and flow
+## Commands
 
-1. Send `/start` to the bot.
-2. Send one JableTV or MissAV video-page URL.
-3. The bot resolves the page and displays its title and thumbnail.
-4. Press **Download**.
-5. The bot downloads the MP4, then delivers it to the selected destination: Telegram, FileNext, or both.
-6. FileNext deliveries send a share-link card with the video thumbnail and title to the configured FileNext chat, or back to the requesting chat when no separate chat is set.
-7. The bot removes local files only after every selected destination succeeds. Failed deliveries retain the original for recovery.
+- `/start` — Start page.
+- `/fetch URL` — Fetch one JableTV or MissAV video page.
+- `/search CODE` — Search MissAV by a code or prefix (for example `ABF-399` or `ABF`).
+- `/browse URL` — Scan a MissAV listing URL and choose videos to queue.
+- `/status` — Runtime worker and active-job status.
+- `/settings` — Change delivery, quality and worker limits.
+- `/setfilenextchat -100…` — Set the channel where FileNext link cards are posted. The bot must be an administrator there. Use `off` to post cards in the requesting chat.
+- `/help` — Command help.
 
-Commands: `/start`, `/help`, `/status`, `/settings`, `/auto`, `/stopauto`, `/cancel`.
+The Telegram dump destination is read from `dump_channel` in `fetchjav/settings.json` (or `UPLOAD_CHAT_ID`). FileNext cards use `filenext_chat`; `off` means the requesting chat.
 
-Use `/auto` to start MissAV autopilot. It randomly chooses a page from the built-in MissAV home, actress, genre and maker listing set, scans up to page 15, checks every candidate against the private GitHub upload history, and queues up to three new videos per scanned page. `/auto status` shows whether autopilot is running and the queue load; `/stopauto` stops further scanning while already queued downloads/uploads finish. Auto mode applies backpressure when the download or upload queues reach twice their configured worker count, so it does not create an unbounded backlog. JableTV is not included in auto mode.
+## Existing private database layout
 
-Use `/settings` to independently increase or decrease download and upload workers from 1 to 3, configure the Telegram dump channel, and select **Telegram**, **FileNext**, or **Both** as the upload destination. FileNext share cards can be sent to a separate chat; choose **Set FileNext chat**, send its numeric chat ID, or send `off` to fall back to the requesting chat. Choose **Set dump channel**, send its numeric `-100…` ID, and ensure the bot is an administrator with posting permission. Send `off` to return to the requesting chat. Settings are saved in `fetchjav/settings.json` in the private GitHub database and restored after restart. Telegram deliveries split videos above 1.95 GB with FFmpeg stream-copy segmentation; FileNext always receives the untouched original video as one upload, including in Both mode. The WZGram process accepts concurrent upload jobs with a hard ceiling of three; the Node queue applies the selected limit.
+The bot uses the supplied `gitroff/Database` repository without creating a new layout:
 
-### Configure
+- `config/secrets.json` — Telegram and FileNext credentials/admin IDs.
+- `fetchjav/settings.json` — FetchJAV worker and delivery settings.
+- `fetchjav/index.json` — Existing code-to-record index.
+- `fetchjav/records/*.json` — Individual upload records.
 
-Copy `.env.example` to `.env` and set:
+After each successful destination upload, the bot saves the matching record and index entry. For a Both delivery, it saves Telegram success before attempting FileNext so a later FileNext failure does not lose the Telegram history entry.
 
-- `BOT_TOKEN`: Telegram bot token from BotFather
-- `API_ID` and `API_HASH`: Telegram API credentials for MTProto
-- `UPLOAD_CHAT_ID`: optional channel/group destination; leave empty to deliver to the requesting chat
-- `ALLOWED_USERS`: optional comma-separated Telegram user IDs; empty allows anyone to use the bot
+The root `config/bot.json` is not read because it belongs to another bot.
 
-Optional tuning:
-- `DOWNLOAD_WORKERS=2` (1–3; default 2)
-- `UPLOAD_WORKERS=2` (1–3; default 2)
-- `MAX_WORKERS_PER_VIDEO=4` (1–16)
-- `RESOLUTION=highest` (highest, lowest, 1080, 720, 480, 360)
+## BotNext deployment
+
+- Repository: `Telebotfaroff/FetchJAV_Public`
+- Branch: `py`
+- Runtime: Python 3.12
+- Install command: `pip install -r requirements.txt`
+- Start command: `python bot.py`
+
+The root `requirements.txt` installs `requirements-bot.txt`. FFmpeg and FFprobe must be available on PATH. The included Python Dockerfile installs them.
+
+### Required BotNext secrets/environment
+
+```env
+GITHUB_TOKEN=
+GITHUB_DATA_REPO=gitroff/Database
+GITHUB_DATA_BRANCH=main
+GITHUB_SECRETS_PATH=config/secrets.json
+GITHUB_SETTINGS_PATH=fetchjav/settings.json
+GITHUB_INDEX_PATH=fetchjav/index.json
+GITHUB_RECORDS_DIR=fetchjav/records
+```
+
+Create a fine-grained GitHub token scoped only to `gitroff/Database` with **Contents: Read and write**. Keep the token in BotNext's secret settings; it must not be committed to either repository.
+
+The bot loads these values from `config/secrets.json` (recognized aliases include `TG_BOT_TOKEN`, `TG_API_ID`, `TG_API_HASH`, `TG_ADMIN_IDS`, and `FILENEXT_API_KEYS`). Do not copy credential values into this public repository.
+
+### Optional tuning
+
 - `DOWNLOAD_DIR=./downloads`
+- `MAX_PENDING_JOBS=10` (1–50)
+- `LOG_LEVEL=INFO`
+- `FILENEXT_API_BASE=https://openfile.one/api/v1`
+- `FILENEXT_TIMEOUT_SECONDS=900`
 
-For FileNext, add one or more API keys to the private GitHub database `config/secrets.json` using `FILENEXT_API_KEY` or comma-separated `FILENEXT_API_KEYS` (or set them in `.env`). Keys are never displayed in `/settings`. The client rotates across configured keys and tracks the documented 10 GB/day and 60 requests/minute per-key limits for the current runtime. FileNext uploads always send the complete original video in one request; FetchJAV does not impose a 2 GiB limit or split FileNext uploads. Telegram splitting is independent and applies only to Telegram delivery.\n\nThe bot account must be able to post in the Telegram dump channel and the FileNext notification chat when either is a channel/group.
+Worker counts and quality are loaded from `fetchjav/settings.json` and can be changed in `/settings`.
 
-### Run with Docker
+## Important deployment notes
 
-Build and run the Telegram bot using the dedicated Dockerfile:
-
-```bash
-docker build -f Dockerfile.telegram -t fetchjav-telegram .
-docker run -d --name fetchjav-telegram --restart unless-stopped \
-  --env-file .env -v fetchjav-downloads:/app/downloads fetchjav-telegram
-```
-
-### Run locally
-
-Install Node.js 22+, Python 3.10+, FFmpeg and the dependencies:
-
-```bash
-npm install
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements-docker.txt
-pip install -r requirements-wzgram.txt
-npm start
-```
-
-## Google Colab · Telegram bot
-
-[![Run Telegram Bot in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Telebotfaroff/FetchJAV_Public/blob/telegram-bot/FetchJAV_Telegram_Colab.ipynb)
-
-Open the [Telegram bot Colab notebook](https://colab.research.google.com/github/Telebotfaroff/FetchJAV_Public/blob/telegram-bot/FetchJAV_Telegram_Colab.ipynb). It installs Node.js 22, FFmpeg, the FetchJAV Python dependencies and WZGram, then securely prompts for the GitHub token used to access the private database. Existing Telegram credentials are loaded from the private database using their existing key names.
-
-Keep the Colab runtime connected while the bot is running. Colab is suitable for testing, not guaranteed 24/7 hosting.
-
-## Google Colab · Headless downloader
-
-[![Open downloader in Google Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Telebotfaroff/FetchJAV_Public/blob/main/FetchJAV_Colab.ipynb)
-
-The original headless downloader notebook remains on the `main` branch.
-
-## Current verified sources
-
-- JableTV: `https://jable.tv/videos/...`
-- MissAV: `https://missav.ws/...`
-
-These are the two sources tested successfully in the current Colab workflow. Other upstream adapters are not part of the Telegram bot's accepted URL list yet.
+- Stop the Colab bot before starting BotNext with the same Telegram bot token; Telegram long polling must have one active consumer.
+- Keep the bot restricted with `TG_ADMIN_IDS` / `ALLOWED_USERS`. If no allowed-user IDs are configured, access is denied by default. Set `ALLOW_PUBLIC_ACCESS=true` only if public access is intentional.
+- The Python branch does not yet include Auto mode, per-job cancellation, or the original live batch dashboard.
+- GitHub Actions checks install dependencies, import the bot/scraper runtime, compile Python modules, and run core regression tests.
+- FileNext and WZGram still require a live end-to-end test with your actual BotNext secrets and Telegram channels. CI cannot validate external account credentials or upload permissions.
