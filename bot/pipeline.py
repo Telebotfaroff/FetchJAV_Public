@@ -316,7 +316,8 @@ class FetchPipeline:
                 f"✅ <b>{safe_title[:180]}</b>\n"
                 f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
                 f"📨 Telegram: <code>{result.get('telegram_message_id') or 'not selected'}</code>\n"
-                f"🔗 FileNext: {html.escape(result.get('filenext_url') or 'not selected')}"
+                f"🔗 FileNext: {html.escape(result.get('filenext_url') or 'not selected')}\n"
+                + ("⚠️ History sync needs retry." if result.get("history_saved") is False else "🗃 History saved.")
             )
             return result
         except Exception as exc:
