@@ -183,7 +183,15 @@ async def main() -> None:
                     break
                 if len(state["seen"]) > 5000:
                     state["seen"].clear()
-                await asyncio.sleep(max(15, int(os.getenv("AUTO_SCAN_INTERVAL_SECONDS", "60"))))
+                try:
+                    await asyncio.wait_for(
+                        state["stop_event"].wait(),
+                        timeout=max(15, int(os.getenv("AUTO_SCAN_INTERVAL_SECONDS", "60"))),
+                    )
+                except asyncio.TimeoutError:
+                    pass
+                if state["stop_event"].is_set():
+                    break
         finally:
             state["running"] = False
             auto_runs.pop(chat_id, None)
@@ -221,7 +229,7 @@ async def main() -> None:
         state = {
             "running": True, "status_message": status, "cycles": 0, "pages_scanned": 0,
             "duplicates": 0, "queued": 0, "completed": 0, "failed": 0,
-            "backpressure": 0, "seen": set(),
+            "backpressure": 0, "seen": set(), "stop_event": asyncio.Event(),
         }
         auto_runs[chat_id] = state
         asyncio.create_task(run_auto(chat_id, state))
@@ -236,6 +244,7 @@ async def main() -> None:
             await message.answer("Autopilot is not running.")
             return
         state["running"] = False
+        state["stop_event"].set()
         await message.answer("🛑 Autopilot will stop after the current listing scan. Queued jobs will finish.")
 
 
@@ -597,6 +606,7 @@ async def main() -> None:
         auto_state = auto_runs.get(message.chat.id)
         if auto_state:
             auto_state["running"] = False
+            auto_state["stop_event"].set()
         cancelled = pipeline.cancel_for_chat(message.chat.id)
         if cancelled:
             await message.answer(f"🛑 Cancellation requested for {cancelled} job(s).")
