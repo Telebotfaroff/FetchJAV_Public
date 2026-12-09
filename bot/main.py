@@ -160,7 +160,7 @@ async def main() -> None:
         batch_id = uuid.uuid4().hex[:10]
         batch = {
             "query": query, "entries": entries, "selected": set(),
-            "chat_id": message.chat.id, "user_id": message.from_user.id,
+            "chat_id": message.chat.id, "user_id": message.from_user.id, "queued": set(),
         }
         listing_batches[batch_id] = batch
         # Keep the in-memory selector bounded for long-running bot processes.
@@ -172,13 +172,15 @@ async def main() -> None:
     async def queue_listing_entries(batch: dict, indices: list[int]) -> None:
         queued = 0
         for index in indices:
-            if index < 0 or index >= len(batch["entries"]):
+            if index < 0 or index >= len(batch["entries"]) or index in batch["queued"]:
                 continue
             entry = batch["entries"][index]
             url = str(entry.get("url") or "")
             if not supported_video_url(url):
                 continue
+            batch["queued"].add(index)
             status = await bot.send_message(batch["chat_id"], "⏳ Queued: " + html.escape(str(entry.get("title") or "Video")[:100]))
+            await asyncio.sleep(0.12)
             async def run_entry(video_url=url, status_message=status, chat=batch["chat_id"]):
                 try:
                     await pipeline.fetch_and_deliver(url=video_url, chat_id=chat, status_message=status)
@@ -308,6 +310,8 @@ async def main() -> None:
             "<b>FETCHJAV · PYTHON EDITION</b>\n"
             "/start — Open bot\n"
             "/fetch URL — Download and deliver a video\n"
+            "/search CODE — Search MissAV by code or prefix\n"
+            "/browse URL — Scan a MissAV listing\n"
             "/status — Runtime status\n"
             "/settings — Saved delivery settings"
         )
