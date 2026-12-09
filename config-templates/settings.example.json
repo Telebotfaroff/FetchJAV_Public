@@ -1,0 +1,11 @@
+{
+  "download_workers": 2,
+  "assembly_workers": 1,
+  "upload_workers": 2,
+  "segment_workers": 4,
+  "filenext_chunk_workers": 4,
+  "default_quality": "highest",
+  "dump_channel": "",
+  "upload_destination": "telegram",
+  "filenext_chat": "off"
+}
