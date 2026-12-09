@@ -495,7 +495,9 @@ async def main() -> None:
             return
         await query.answer(f"Queueing {len(indices)} videos…")
         queued = await queue_listing_entries(batch, indices)
-        await query.message.answer(f"✅ Queued {queued} video(s).")
+        remaining = max(0, len(indices) - queued)
+        note = f" Queue capacity is full; retry {remaining} later." if remaining else ""
+        await query.message.answer(f"✅ Queued {queued} video(s)." + note)
         await query.message.edit_reply_markup(reply_markup=listing_markup(batch_id, batch, 0))
 
 
@@ -608,8 +610,9 @@ async def main() -> None:
             auto_state["running"] = False
             auto_state["stop_event"].set()
         cancelled = pipeline.cancel_for_chat(message.chat.id)
-        if cancelled:
-            await message.answer(f"🛑 Cancellation requested for {cancelled} job(s).")
+        if cancelled or auto_state:
+            auto_label = "stopping" if auto_state else "not running"
+            await message.answer(f"🛑 Cancellation requested. Jobs cancelled: {cancelled}. Auto mode: {auto_label}.")
         else:
             await message.answer("No active or queued FetchJAV jobs in this chat.")
 
