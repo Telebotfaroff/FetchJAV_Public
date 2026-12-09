@@ -89,7 +89,7 @@ class FetchPipeline:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        events: list[dict[str, Any]] = []
+        result = None
         stderr_task = asyncio.create_task(self._drain_stderr(process.stderr))
         try:
             assert process.stdout is not None
@@ -102,13 +102,13 @@ class FetchPipeline:
                 except json.JSONDecodeError:
                     log.warning("Worker emitted non-JSON output: %s", line[:300])
                     continue
-                events.append(event)
                 if event.get("event") == "error":
                     raise RuntimeError(event.get("message", "Fetch worker failed"))
+                if event.get("event") == "result":
+                    result = event
             code = await process.wait()
             if code:
                 raise RuntimeError(f"Fetch worker exited with code {code}")
-            result = next((e for e in reversed(events) if e.get("event") == "result"), None)
             if result is None:
                 raise RuntimeError(f"Fetch worker returned no result ({mode})")
             return result
@@ -199,7 +199,7 @@ class FetchPipeline:
 
             async with self.assembly_slots:
                 self._active[job_id]["stage"] = "assembling"
-                await status_message.edit_text(f"🧩 <b>{safe_title[:180]}</b>\\nAssembling MP4…")
+                await status_message.edit_text(f"🧩 <b>{safe_title[:180]}</b>\nAssembling MP4…")
                 assembled = await self._worker("assemble", url, job_dir, worker_env)
                 video_path = Path(str(assembled.get("path", ""))).resolve()
                 if not video_path.is_file() or video_path.stat().st_size <= 0:
