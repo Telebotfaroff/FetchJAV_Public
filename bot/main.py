@@ -97,8 +97,9 @@ async def main() -> None:
                     chat_id=message.chat.id,
                     status_message=status_message,
                 )
-            except Exception:
+            except Exception as exc:
                 log.exception("Background fetch job failed: %s", url)
+                await status_message.edit_text("❌ <b>FetchJAV failed</b>\\n<code>" + html.escape(str(exc)[:500]) + "</code>")
 
         asyncio.create_task(run_job())
 
@@ -185,8 +186,9 @@ async def main() -> None:
             async def run_entry(video_url=url, status_message=status, chat=batch["chat_id"]):
                 try:
                     await pipeline.fetch_and_deliver(url=video_url, chat_id=chat, status_message=status)
-                except Exception:
+                except Exception as exc:
                     log.exception("Queued listing download failed: %s", video_url)
+                    await status_message.edit_text("❌ <b>Queued download failed</b>\\n<code>" + html.escape(str(exc)[:400]) + "</code>")
             asyncio.create_task(run_entry())
             queued += 1
         batch["selected"].clear()
@@ -338,8 +340,9 @@ async def main() -> None:
             async def run_single():
                 try:
                     await pipeline.fetch_and_deliver(url=url, chat_id=batch["chat_id"], status_message=status)
-                except Exception:
+                except Exception as exc:
                     log.exception("Selected video failed: %s", url)
+                    await status.edit_text("❌ <b>Selected download failed</b>\\n<code>" + html.escape(str(exc)[:400]) + "</code>")
             asyncio.create_task(run_single())
             return
         indices = sorted(batch["selected"]) if action == "s" else list(range(len(batch["entries"])))
@@ -450,6 +453,17 @@ async def main() -> None:
             log.exception("Could not save FileNext card destination")
             await message.answer("❌ Could not save the FileNext card destination. Check GitHub database write access.")
 
+    @dp.message(Command("cancel"))
+    async def cancel_command(message: Message) -> None:
+        if not is_allowed(message, settings):
+            await message.answer("Access denied.")
+            return
+        cancelled = pipeline.cancel_for_chat(message.chat.id)
+        if cancelled:
+            await message.answer(f"🛑 Cancellation requested for {cancelled} job(s).")
+        else:
+            await message.answer("No active or queued FetchJAV jobs in this chat.")
+
     @dp.message(Command("status"))
     async def status(message: Message) -> None:
         if not is_allowed(message, settings):
@@ -479,6 +493,7 @@ async def main() -> None:
         BotCommand(command="browse", description="Browse a MissAV listing URL"),
         BotCommand(command="help", description="Show help"),
         BotCommand(command="status", description="Show runtime status"),
+        BotCommand(command="cancel", description="Cancel this chat’s active jobs"),
         BotCommand(command="settings", description="Show saved settings"),
     ])
     me = await bot.get_me()
