@@ -211,7 +211,7 @@ function listingMessage(url, batch, page) {
     "🌐 <code>" + escapeHtml(new URL(url).pathname) + "</code>\n" +
     "📄 Pages scanned  ·  <b>" + batch.pagesScanned + "</b>" + (batch.scanDone ? " / complete" : " / 300 · background") + "\n" +
     "📚 Posts found  ·  <b>" + (batch.entries.length + batch.duplicates) + "</b>\n" +
-    "🆕 New videos  ·  <b>" + batch.entries.length + "</b>\n"
+    "🆕 New videos  ·  <b>" + batch.entries.length + "</b>\n" +
     "♻️ Duplicates  ·  <b>" + batch.duplicates + "</b>\n" +
     "☑️ Selected  ·  <b>" + selected + "</b>\n" +
     "━━━━━━━━━━━━━━━━━━━━\n" +
