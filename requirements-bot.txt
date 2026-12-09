@@ -1,0 +1,14 @@
+# BotNext single-runtime Python deployment dependencies
+aiogram>=3.20,<4
+aiohttp>=3.10,<4
+aiofiles>=24.1
+beautifulsoup4>=4.12
+requests>=2.32
+PySocks>=1.7
+m3u8>=6.0
+pycryptodome>=3.21
+cloudscraper>=1.2.71
+Pillow>=10
+curl_cffi>=0.7
+# Keep the exact WZGram revision already used by the current uploader.
+git+https://github.com/rjriajul/wzgram.git@016ce19ef7136c3d8423bae26e5b3d4cd972bb44
