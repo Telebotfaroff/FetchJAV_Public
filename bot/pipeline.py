@@ -205,6 +205,8 @@ class FetchPipeline:
                 thumb_path = handle.name
                 handle.close()
                 image.save(thumb_path, "JPEG", quality=82, optimize=True)
+                if Path(thumb_path).stat().st_size > 200 * 1024:
+                    image.save(thumb_path, "JPEG", quality=65, optimize=True)
                 thumb = thumb_path
             except Exception:
                 log.exception("Thumbnail preparation failed; uploading without thumbnail")
@@ -279,6 +281,8 @@ class FetchPipeline:
             result: dict[str, Any] = {"title": title, "path": str(video_path)}
             async with self.upload_slots:
                 destination = str(self.worker_settings.get("upload_destination", "telegram")).lower()
+                if destination not in {"telegram", "filenext", "both"}:
+                    raise RuntimeError("Invalid upload_destination setting; choose telegram, filenext, or both")
                 dump_channel = self.worker_settings.get("dump_channel") or os.getenv("UPLOAD_CHAT_ID") or chat_id
                 if destination in ("telegram", "both"):
                     self._active[job_id]["stage"] = "telegram_upload"
