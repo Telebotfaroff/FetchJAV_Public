@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
 import html
 import uuid
 from pathlib import Path
@@ -102,6 +103,136 @@ async def main() -> None:
                 await status_message.edit_text("❌ <b>FetchJAV failed</b>\\n<code>" + html.escape(str(exc)[:500]) + "</code>")
 
         asyncio.create_task(run_job())
+
+
+
+    auto_runs: dict[int, dict] = {}
+    auto_listings = [
+        "https://missav.ws/dm265/en",
+        "https://missav.ws/dm289/en/actresses/%E6%B3%A2%E5%A4%9A%E9%87%8E%E7%B5%90%E8%A1%A3",
+        "https://missav.ws/dm96/en/genres/Hd",
+        "https://missav.ws/dm825/en/makers/Moody%27s",
+    ]
+
+    async def run_auto(chat_id: int, state: dict) -> None:
+        from M3U8Sites.SiteMissAV import MissAVBrowser
+        try:
+            while state["running"]:
+                listing_url = random.choice(auto_listings)
+                try:
+                    result = await asyncio.to_thread(
+                        MissAVBrowser.fetch_all_pages, listing_url,
+                        max_pages=15, delay=0.2, request_timeout=12,
+                    )
+                    state["pages_scanned"] += int(result.get("pages_scanned") or 0)
+                    queued_this_cycle = 0
+                    for entry in result.get("videos", []):
+                        if not state["running"] or queued_this_cycle >= 3:
+                            break
+                        url = str(entry.get("url") or "")
+                        if not url or url in state["seen"]:
+                            continue
+                        state["seen"].add(url)
+                        code, _source = pipeline._identity(url)
+                        try:
+                            if await store.find_existing(code, url):
+                                state["duplicates"] += 1
+                                continue
+                        except Exception:
+                            log.exception("Auto mode history lookup failed for %s", code)
+                            continue
+                        if pipeline.active_count >= pipeline.max_pending_jobs:
+                            state["backpressure"] += 1
+                            break
+                        title = str(entry.get("title") or code)[:100]
+                        status = await bot.send_message(chat_id, "🤖 Auto queued: " + html.escape(title))
+                        async def run_entry(video_url=url, status_message=status):
+                            try:
+                                await pipeline.fetch_and_deliver(
+                                    url=video_url, chat_id=chat_id, status_message=status_message
+                                )
+                                state["completed"] += 1
+                            except Exception:
+                                state["failed"] += 1
+                                log.exception("Auto mode video failed: %s", video_url)
+                        asyncio.create_task(run_entry())
+                        queued_this_cycle += 1
+                        state["queued"] += 1
+                        await asyncio.sleep(0.12)
+                    state["cycles"] += 1
+                    await state["status_message"].edit_text(
+                        "🤖 <b>FETCHJAV AUTOPILOT</b>\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n"
+                        f"🟢 Running · Cycles: <b>{state['cycles']}</b>\n"
+                        f"📄 Pages scanned: <b>{state['pages_scanned']}</b>\n"
+                        f"♻️ Duplicates skipped: <b>{state['duplicates']}</b>\n"
+                        f"📥 Queued: <b>{state['queued']}</b> · ✅ Completed: <b>{state['completed']}</b>\n"
+                        f"❌ Failed: <b>{state['failed']}</b> · 🛑 Backpressure stops: <b>{state['backpressure']}</b>\n"
+                        f"⚙️ Active jobs: <b>{pipeline.active_count}/{pipeline.max_pending_jobs}</b>\n\n"
+                        "Use /auto status or /stopauto."
+                    )
+                except Exception as exc:
+                    log.exception("Auto mode listing scan failed")
+                    try:
+                        await state["status_message"].edit_text(
+                            "⚠️ <b>Autopilot scan failed</b>\n" + html.escape(str(exc)[:500])
+                        )
+                    except Exception:
+                        pass
+                await asyncio.sleep(max(15, int(os.getenv("AUTO_SCAN_INTERVAL_SECONDS", "60"))))
+        finally:
+            state["running"] = False
+            auto_runs.pop(chat_id, None)
+            try:
+                await state["status_message"].edit_text(
+                    "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\n"
+                    f"📄 Pages scanned: <b>{state['pages_scanned']}</b> · "
+                    f"📥 Queued: <b>{state['queued']}</b> · "
+                    f"✅ Completed: <b>{state['completed']}</b>"
+                )
+            except Exception:
+                pass
+
+    @dp.message(Command("auto"))
+    async def auto_command(message: Message) -> None:
+        if not is_allowed(message, settings):
+            await message.answer("Access denied.")
+            return
+        chat_id = message.chat.id
+        args = (message.text or "").split(maxsplit=1)
+        if len(args) > 1 and args[1].strip().lower() == "status":
+            state = auto_runs.get(chat_id)
+            if not state or not state["running"]:
+                await message.answer("Autopilot is stopped. Use /auto to start it.")
+                return
+            await message.answer(
+                f"🤖 Autopilot running · cycles {state['cycles']} · pages {state['pages_scanned']} · "
+                f"queued {state['queued']} · completed {state['completed']} · active {pipeline.active_count}"
+            )
+            return
+        if chat_id in auto_runs and auto_runs[chat_id]["running"]:
+            await message.answer("Autopilot is already running. Use /auto status.")
+            return
+        status = await message.answer("🤖 <b>FETCHJAV AUTOPILOT</b>\nStarting MissAV listing scans…")
+        state = {
+            "running": True, "status_message": status, "cycles": 0, "pages_scanned": 0,
+            "duplicates": 0, "queued": 0, "completed": 0, "failed": 0,
+            "backpressure": 0, "seen": set(),
+        }
+        auto_runs[chat_id] = state
+        asyncio.create_task(run_auto(chat_id, state))
+
+    @dp.message(Command("stopauto"))
+    async def stop_auto_command(message: Message) -> None:
+        if not is_allowed(message, settings):
+            await message.answer("Access denied.")
+            return
+        state = auto_runs.get(message.chat.id)
+        if not state or not state["running"]:
+            await message.answer("Autopilot is not running.")
+            return
+        state["running"] = False
+        await message.answer("🛑 Autopilot will stop after the current listing scan. Queued jobs will finish.")
 
 
     listing_batches: dict[str, dict] = {}
@@ -408,6 +539,7 @@ async def main() -> None:
             "/fetch URL — Download and deliver a video\n"
             "/search CODE — Search MissAV by code or prefix\n"
             "/browse URL — Scan a MissAV listing\n"
+            "/auto — Start MissAV autopilot\n/auto status — Show autopilot status\n/stopauto — Stop autopilot\n"
             "/status — Runtime status\n"
             "/settings — Configure delivery and workers\n/setfilenextchat ID — Set FileNext card channel"
         )
@@ -491,6 +623,8 @@ async def main() -> None:
         BotCommand(command="fetch", description="Fetch a video from a supported URL"),
         BotCommand(command="search", description="Search MissAV by code or prefix"),
         BotCommand(command="browse", description="Browse a MissAV listing URL"),
+        BotCommand(command="auto", description="Start MissAV autopilot"),
+        BotCommand(command="stopauto", description="Stop MissAV autopilot"),
         BotCommand(command="help", description="Show help"),
         BotCommand(command="status", description="Show runtime status"),
         BotCommand(command="cancel", description="Cancel this chat’s active jobs"),
