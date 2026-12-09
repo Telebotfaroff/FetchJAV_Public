@@ -2,17 +2,64 @@
 
 The `py` branch is an isolated Python deployment track. The existing `main` branch is unchanged.
 
-## Current Python runtime
+## Configuration from the private GitHub repository
 
-- Python 3.12 + aiogram 3 polling bot.
-- Existing Python scraper modules and FetchJAV task adapter.
-- WZGram MTProto delivery with streaming attributes, duration, dimensions and thumbnail.
-- Async GitHub JSON configuration/settings store.
-- Telegram, FileNext, or both delivery destinations.
-- FileNext direct upload for files up to 90 MiB and signed multipart upload for larger files.
-- Per-job worker environment is isolated so concurrent tasks cannot overwrite one another's quality/segment settings.
+BotNext does not need the Telegram bot token, Telegram API credentials, channel IDs, or FileNext API keys entered individually. The bot loads them at startup from the private `gitroff/Database` repository.
 
-## BotNext launch settings
+### 1. BotNext environment variables
+
+Set only these required bootstrap values in BotNext:
+
+- `GITHUB_TOKEN` — fine-grained GitHub token with **Contents: Read and write** access to `gitroff/Database`.
+- `GITHUB_DATA_REPO=gitroff/Database`
+- `GITHUB_DATA_BRANCH=main`
+- `GITHUB_CONFIG_PATH=fetchjav`
+
+The GitHub token is the bootstrap credential and must remain in BotNext's secret/environment settings. Do not commit it to either repository. The bot needs write access because settings/state persistence uses the GitHub Contents API.
+
+Optional:
+- `DOWNLOAD_DIR=./downloads`
+- `PYTHON=python3`
+- `LOG_LEVEL=INFO`
+
+### 2. Private repository layout
+
+Create these files in the private database repository:
+
+```text
+gitroff/Database/
+└── fetchjav/
+    ├── secrets.json
+    ├── bot.json
+    └── settings.json
+```
+
+Use the templates in `config-templates/` as a starting point. Copy the JSON content into the corresponding files in the private repository and replace the blank/example values.
+
+**fetchjav/secrets.json** — credentials:
+- `bot_token`
+- `api_id`
+- `api_hash`
+- `filenext_api_key` or `filenext_api_keys`
+- optional `filenext_api_base`
+
+**fetchjav/bot.json** — bot access and routing:
+- `allowed_users`: array of Telegram numeric user IDs.
+- `upload_chat_id`: Telegram dump channel ID.
+
+**fetchjav/settings.json** — runtime behavior:
+- `download_workers` (1–3)
+- `assembly_workers` (1–3)
+- `upload_workers` (1–3)
+- `segment_workers` (1–16)
+- `default_quality`
+- `dump_channel`
+- `upload_destination`: `telegram`, `filenext`, or `both`
+- `filenext_chat`: destination for the FileNext link card, or `off`
+
+The loader also supports the earlier `config/secrets.json` and `config/bot.json` locations as a fallback. New deployments should use `fetchjav/`.
+
+### 3. Deploy on BotNext
 
 - Repository: `Telebotfaroff/FetchJAV_Public`
 - Branch: `py`
@@ -20,22 +67,25 @@ The `py` branch is an isolated Python deployment track. The existing `main` bran
 - Install command: `pip install -r requirements-bot.txt`
 - Start command: `python bot.py`
 
-Required environment variables:
-- `BOT_TOKEN`
-- `API_ID`
-- `API_HASH`
-- `GITHUB_TOKEN` — token with read/write access to the private JSON database repo.
-- `GITHUB_DATA_REPO=gitroff/Database` (unless your database repo differs)
-- `GITHUB_DATA_BRANCH=main`
+BotNext must provide `ffmpeg` and `ffprobe` on PATH for video assembly.
 
-Recommended variables:
-- `DOWNLOAD_DIR=./downloads`
-- `PYTHON=python3`
-- `UPLOAD_CHAT_ID=-100...` — Telegram dump channel; bot/MTProto account must be able to post there.
-- `ALLOWED_USERS=123456789` — comma-separated Telegram user IDs. Leave blank only if the bot should accept requests from everyone.
-- `FILENEXT_API_KEYS=key1,key2` and `FILENEXT_API_BASE=https://openfile.one/api/v1` when FileNext is enabled.
+### 4. Security and startup behavior
 
-The private database must contain `config/secrets.json`, `config/bot.json`, and/or `fetchjav/settings.json` as applicable. Worker settings support `download_workers` (1–3), `upload_workers` (1–3), `segment_workers` (1–16), `default_quality`, `dump_channel`, `upload_destination` (`telegram`, `filenext`, or `both`), and `filenext_chat`.
+- Never put the GitHub token in the public FetchJAV repository.
+- Keep the database repository private.
+- The GitHub token must be scoped to the database repository only.
+- Missing JSON files use defaults where possible; missing required Telegram credentials stop startup with a clear configuration error.
+- Configuration is loaded on process startup. Restart the BotNext service after changing credentials or bot access settings.
+- Settings writes are committed back to `fetchjav/settings.json`.
+
+## Current Python runtime
+
+- Python 3.12 + aiogram 3 polling bot.
+- Existing Python scraper modules and FetchJAV task adapter.
+- WZGram MTProto delivery with streaming attributes, duration, dimensions and thumbnail.
+- Async GitHub JSON configuration/settings store.
+- Telegram, FileNext, or both delivery destinations.
+- Per-job worker environment is isolated so concurrent tasks cannot overwrite one another's quality/segment settings.
 
 ## Commands currently implemented
 
@@ -46,11 +96,9 @@ The private database must contain `config/secrets.json`, `config/bot.json`, and/
 
 ## Important deployment checks
 
-1. BotNext must provide `ffmpeg` and `ffprobe` on PATH. The scraper needs them to assemble the downloaded segments into an MP4.
-2. The GitHub token must be able to read and update the private database repository.
-3. The Telegram bot token must be valid. The bot must be able to post to the dump channel and FileNext card channel.
-4. Do not run the same `BOT_TOKEN` in Colab and BotNext at the same time. Stop the old polling process before starting the BotNext instance.
-5. Test with one short video first. Confirm the Telegram video has a thumbnail, duration and dimensions, then test FileNext routing separately.
+1. Test with one short video first. Confirm the Telegram video has a thumbnail, duration and dimensions.
+2. Test FileNext routing separately if enabled.
+3. Do not run the same Telegram bot token in Colab and BotNext at the same time. Stop the old polling process before starting BotNext.
 
 ## Still not at full feature parity
 
