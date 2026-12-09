@@ -50,7 +50,7 @@ async def main() -> None:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher()
-    pipeline = FetchPipeline(settings, worker_settings, bot)
+    pipeline = FetchPipeline(settings, worker_settings, bot, store)
 
     @dp.message(Command("start"))
     async def start(message: Message) -> None:
