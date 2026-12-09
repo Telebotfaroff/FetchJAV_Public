@@ -553,7 +553,7 @@ async def main() -> None:
             "/search CODE — Search MissAV by code or prefix\n"
             "/browse URL — Scan a MissAV listing\n"
             "/auto — Start MissAV autopilot\n/auto status — Show autopilot status\n/stopauto — Stop autopilot\n"
-            "/status — Runtime status\n"
+            "/status — Runtime status\n/cancel — Cancel active jobs\n"
             "/settings — Configure delivery and workers\n/setfilenextchat ID — Set FileNext card channel"
         )
 
