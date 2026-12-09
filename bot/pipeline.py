@@ -97,10 +97,22 @@ class FetchPipeline:
                             destination: str) -> None:
         if self.store is None:
             return
-        await self.store.record_upload(
-            code=code, source=source, url=url, title=title,
-            metadata=metadata, result=result, upload_destination=destination,
-        )
+        for attempt in range(3):
+            try:
+                await self.store.record_upload(
+                    code=code, source=source, url=url, title=title,
+                    metadata=metadata, result=result, upload_destination=destination,
+                )
+                result["history_saved"] = True
+                result.pop("history_error", None)
+                return
+            except Exception as exc:
+                if attempt == 2:
+                    result["history_saved"] = False
+                    result["history_error"] = str(exc)[:250]
+                    log.exception("Upload succeeded but history sync failed for %s", code)
+                else:
+                    await asyncio.sleep(1.0 * (attempt + 1))
 
     async def _wzgram(self) -> Client:
         async with self._client_lock:
