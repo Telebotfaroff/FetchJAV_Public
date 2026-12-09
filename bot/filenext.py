@@ -60,7 +60,10 @@ class FileNextClient:
                             form.add_field("file", handle, filename=name, content_type=mime)
                             async with session.post(self.base + "/upload", data=form,
                                 headers={"Authorization": f"Bearer {key}"}, timeout=self.timeout) as response:
-                                data = await response.json(content_type=None)
+                                try:
+                                    data = await response.json(content_type=None)
+                                except Exception:
+                                    data = {"message": (await response.text())[:500]}
                                 if response.status < 200 or response.status >= 300:
                                     raise FileNextError(data.get("error") or data.get("message") or f"FileNext HTTP {response.status}")
                         if not data.get("file_id") or not data.get("share_url"):
