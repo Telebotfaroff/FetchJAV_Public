@@ -28,3 +28,9 @@ The `py` branch is a Python-only deployment track. The existing `main` branch re
 - [ ] Add parity tests and BotNext deployment validation.
 
 The Python edition now has a first end-to-end `/fetch URL` path for supported JableTV and MissAV video pages: inspect, download segments, assemble MP4, and deliver through WZGram with duration/dimensions. This is an early migration milestone, not feature parity. FileNext routing, MissAV listing/search, settings UI, history/deduplication, Auto mode, and production regression tests are still pending. Do not switch production traffic until those are completed and tested.
+
+
+## Validation
+
+- Python syntax workflow: `.github/workflows/python-bot-check.yml` compiles the bot, workers, and scraper package on every push to `py`.
+- The initial workflow run passed. Re-run checks after each migration batch; syntax validation does not replace live Telegram, scraper, WZGram, or FileNext integration tests.
