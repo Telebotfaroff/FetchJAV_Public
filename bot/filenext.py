@@ -63,8 +63,8 @@ class FileNextClient:
                                 data = await response.json(content_type=None)
                                 if response.status < 200 or response.status >= 300:
                                     raise FileNextError(data.get("error") or data.get("message") or f"FileNext HTTP {response.status}")
-                        if not data.get("share_url"):
-                            raise FileNextError("FileNext did not return a share URL")
+                        if not data.get("file_id") or not data.get("share_url"):
+                            raise FileNextError("FileNext did not return a file ID and share URL")
                         return data
                     return await self._chunked(session, path, key, name, mime, size)
             except FileNextError as exc:
@@ -140,6 +140,6 @@ class FileNextClient:
         if failure:
             raise FileNextError(str(failure))
         completed = await self._json(session, f"/uploads/{upload_id}/complete", key)
-        if not completed.get("share_url"):
-            raise FileNextError("FileNext completion did not return a share URL")
+        if not completed.get("file_id") or not completed.get("share_url"):
+            raise FileNextError("FileNext completion did not return a file ID and share URL")
         return completed
