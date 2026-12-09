@@ -507,6 +507,7 @@ async def main() -> None:
             "━━━━━━━━━━━━━━━━━━━━\n"
             f"📡 Delivery: <b>{html.escape(str(worker_settings['upload_destination']))}</b>\n"
             f"🗂 FileNext card chat: <code>{html.escape(str(worker_settings['filenext_chat'] or 'off'))}</code>\n"
+            f"📨 Telegram dump channel: <code>{html.escape(str(worker_settings['dump_channel'] or 'requester'))}</code>\n"
             f"🎞 Quality: <b>{html.escape(str(worker_settings['default_quality']))}</b>\n"
             f"⬇️ Download workers: <b>{worker_settings['download_workers']}/3</b>\n"
             f"🧩 Assembly workers: <b>{worker_settings['assembly_workers']}/3</b>\n"
@@ -556,9 +557,50 @@ async def main() -> None:
             "/browse URL — Scan a MissAV listing\n"
             "/auto — Start MissAV autopilot\n/auto status — Show autopilot status\n/stopauto — Stop autopilot\n"
             "/status — Runtime status\n/cancel — Cancel active jobs\n"
-            "/settings — Configure delivery and workers\n/setfilenextchat ID — Set FileNext card channel"
+            "/settings — Configure delivery and workers\n/setdumpchannel ID — Set Telegram dump channel\n/setfilenextchat ID — Set FileNext card channel"
         )
 
+
+
+    @dp.message(Command("setdumpchannel"))
+    async def set_dump_channel(message: Message) -> None:
+        if not is_allowed(message, settings):
+            await message.answer("Access denied.")
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts) < 2:
+            await message.answer(
+                "Usage: <code>/setdumpchannel -1001234567890</code> or <code>/setdumpchannel off</code>",
+                parse_mode="HTML",
+            )
+            return
+        value = parts[1].strip()
+        if value.lower() != "off" and not value.lstrip("-").isdigit():
+            await message.answer("Send a numeric Telegram channel/chat ID, or <code>off</code>.", parse_mode="HTML")
+            return
+        value = value.lower() if value.lower() == "off" else value
+        try:
+            if value != "off":
+                target_chat = await bot.get_chat(value)
+                member = await bot.get_chat_member(target_chat.id, (await bot.get_me()).id)
+                member_status = getattr(member.status, "value", str(member.status))
+                if member_status not in {"administrator", "creator"}:
+                    await message.answer("❌ The bot must be an administrator in that channel.")
+                    return
+                value = str(target_chat.id)
+            await store.save_worker_settings({
+                "dump_channel": value,
+                "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            })
+            worker_settings["dump_channel"] = value
+            await pipeline.update_worker_settings({"dump_channel": value})
+            await message.answer(
+                "✅ Telegram dump destination saved: <code>" + html.escape(value) + "</code>",
+                parse_mode="HTML",
+            )
+        except Exception:
+            log.exception("Could not save Telegram dump destination")
+            await message.answer("❌ Could not save the Telegram dump destination. Check GitHub database write access.")
 
     @dp.message(Command("setfilenextchat"))
     async def set_filenext_chat(message: Message) -> None:
@@ -651,6 +693,7 @@ async def main() -> None:
         BotCommand(command="status", description="Show runtime status"),
         BotCommand(command="cancel", description="Cancel this chat’s active jobs"),
         BotCommand(command="settings", description="Configure delivery and workers"),
+        BotCommand(command="setdumpchannel", description="Set Telegram dump channel"),
         BotCommand(command="setfilenextchat", description="Set FileNext card channel"),
     ])
     me = await bot.get_me()
