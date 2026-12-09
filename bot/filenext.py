@@ -34,10 +34,10 @@ class FileNextClient:
                 data = await response.json(content_type=None)
             except Exception:
                 data = {"message": (await response.text())[:500]}
+            if not isinstance(data, dict):
+                data = {"message": str(data)[:500]}
             if response.status < 200 or response.status >= 300:
                 raise FileNextError(data.get("error") or data.get("message") or f"FileNext HTTP {response.status}")
-            if not isinstance(data, dict):
-                raise FileNextError("FileNext returned an invalid response")
             return data
 
     async def upload(self, file_path: str) -> dict:
@@ -88,21 +88,23 @@ class FileNextClient:
         if not upload_id or part_size <= 0 or part_count <= 0:
             raise FileNextError("FileNext returned invalid multipart upload details")
         urls = {int(p["part_number"]): p["url"] for p in started.get("parts", []) if p.get("url")}
+        url_lock = asyncio.Lock()
         sent = 0
         lock = asyncio.Lock()
         next_part = 1
         failure = None
 
         async def signed_url(number):
-            if number not in urls:
-                numbers = list(range(number, min(part_count, number + 99) + 1))
-                payload = await self._json(session, f"/uploads/{upload_id}/parts", key,
-                                           payload={"part_numbers": numbers})
-                for part in payload.get("parts", []):
-                    urls[int(part["part_number"])] = part["url"]
-            if number not in urls:
-                raise FileNextError(f"Missing signed URL for part {number}")
-            return urls[number]
+            async with url_lock:
+                if number not in urls:
+                    numbers = list(range(number, min(part_count, number + 99) + 1))
+                    payload = await self._json(session, f"/uploads/{upload_id}/parts", key,
+                                               payload={"part_numbers": numbers})
+                    for part in payload.get("parts", []):
+                        urls[int(part["part_number"])] = part["url"]
+                if number not in urls:
+                    raise FileNextError(f"Missing signed URL for part {number}")
+                return urls[number]
 
         async def worker():
             nonlocal next_part, sent, failure
