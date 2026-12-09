@@ -286,9 +286,8 @@ class FetchPipeline:
                 if destination in ("filenext", "both"):
                     if not self.file_next.configured:
                         raise RuntimeError("FileNext selected but FILENEXT_API_KEY(S) is not configured")
-                    card_chat = self.worker_settings.get("filenext_chat")
-                    if not card_chat or str(card_chat).lower() == "off":
-                        raise RuntimeError("Set filenext_chat in fetchjav/settings.json for FileNext link cards")
+                    configured_card_chat = self.worker_settings.get("filenext_chat")
+                    card_chat = chat_id if not configured_card_chat or str(configured_card_chat).lower() == "off" else int(configured_card_chat)
                     self._active[job_id]["stage"] = "filenext_upload"
                     await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading to FileNext…")
                     uploaded = await self.file_next.upload(str(video_path))
