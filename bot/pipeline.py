@@ -68,7 +68,7 @@ class FetchPipeline:
 
     @property
     def active_count(self) -> int:
-        return len(self._active)
+        return len(self._reserved_urls)
 
     async def update_worker_settings(self, changes: dict[str, Any]) -> None:
         self.worker_settings.update(changes)
@@ -223,7 +223,7 @@ class FetchPipeline:
             if canonical in self._reserved_urls:
                 await status_message.edit_text("⏳ This video is already queued in FetchJAV.")
                 return {"duplicate": True, "queued": True, "code": code}
-            if len(self._active) >= self.max_pending_jobs:
+            if len(self._reserved_urls) >= self.max_pending_jobs:
                 await status_message.edit_text(
                     f"⚠️ FetchJAV queue is full ({self.max_pending_jobs} jobs). Try again when a job finishes."
                 )
