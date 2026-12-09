@@ -34,6 +34,8 @@ class FetchPipeline:
         self.assembly_slots = asyncio.Semaphore(worker_settings["assembly_workers"])
         self.upload_slots = asyncio.Semaphore(worker_settings["upload_workers"])
         self._active: dict[str, dict[str, Any]] = {}
+        self._identity_lock = asyncio.Lock()
+        self._reserved_urls: set[str] = set()
         self._client: Client | None = None
         self._client_lock = asyncio.Lock()
         self.file_next = FileNextClient(worker_settings.get("filenext_chunk_workers"))
@@ -167,15 +169,21 @@ class FetchPipeline:
     async def fetch_and_deliver(self, *, url: str, chat_id: int, status_message,
                                 caption: str = "") -> dict[str, Any]:
         code, source = self._identity(url)
-        if self.store is not None:
-            existing = await self.store.find_existing(code, url)
-            if existing:
-                prior_title = html.escape(str(existing.get("title") or code))
-                await status_message.edit_text(
-                    f"ℹ️ <b>Already in FetchJAV history</b>\n{prior_title}\n"
-                    f"Code: <code>{html.escape(code)}</code>"
-                )
-                return {"duplicate": True, "code": code, "record": existing}
+        canonical = self.store.canonical_url(url) if self.store is not None else url.split("?")[0].rstrip("/")
+        async with self._identity_lock:
+            if canonical in self._reserved_urls:
+                await status_message.edit_text("⏳ This video is already queued in FetchJAV.")
+                return {"duplicate": True, "queued": True, "code": code}
+            if self.store is not None:
+                existing = await self.store.find_existing(code, url)
+                if existing:
+                    prior_title = html.escape(str(existing.get("title") or code))
+                    await status_message.edit_text(
+                        f"ℹ️ <b>Already in FetchJAV history</b>\n{prior_title}\n"
+                        f"Code: <code>{html.escape(code)}</code>"
+                    )
+                    return {"duplicate": True, "code": code, "record": existing}
+            self._reserved_urls.add(canonical)
         job_id = f"{chat_id}:{asyncio.get_running_loop().time():.6f}"
         job_dir = self.storage / job_id.replace(":", "_")
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -262,6 +270,7 @@ class FetchPipeline:
             raise
         finally:
             self._active.pop(job_id, None)
+            self._reserved_urls.discard(canonical)
             shutil.rmtree(job_dir, ignore_errors=True)
 
     async def close(self) -> None:
