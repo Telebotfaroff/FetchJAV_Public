@@ -16,6 +16,7 @@ This is the Python-only BotNext deployment branch. The Node.js bot manifest has 
 - Persistent upload records written to the existing database schema.
 - Live controls for delivery destination, quality, download/assembly/upload workers, segment workers and FileNext chunk workers.
 - Bounded pending queue and temporary-file cleanup.
+- MissAV Auto mode with randomized listing scans, duplicate checks and queue backpressure.
 
 ## Commands
 
@@ -25,6 +26,8 @@ This is the Python-only BotNext deployment branch. The Node.js bot manifest has 
 - `/browse URL` — Scan a MissAV listing URL and choose videos to queue.
 - `/status` — Runtime worker and active-job status.
 - `/cancel` — Cancel this chat's active/queued jobs.
+- `/auto` — Start randomized MissAV Auto mode; `/auto status` shows progress.
+- `/stopauto` — Stop further scans while queued jobs finish.
 - `/settings` — Change delivery, quality and worker limits.
 - `/setfilenextchat -100…` — Set the channel where FileNext link cards are posted. The bot must be an administrator there. Use `off` to post cards in the requesting chat.
 - `/help` — Command help.
@@ -84,6 +87,6 @@ Worker counts and quality are loaded from `fetchjav/settings.json` and can be ch
 
 - Stop the Colab bot before starting BotNext with the same Telegram bot token; Telegram long polling must have one active consumer.
 - Keep the bot restricted with `TG_ADMIN_IDS` / `ALLOWED_USERS`. If no allowed-user IDs are configured, access is denied by default. Set `ALLOW_PUBLIC_ACCESS=true` only if public access is intentional.
-- The Python branch does not yet include Auto mode or the original live batch dashboard. `/cancel` cancels active/queued jobs in the current chat.
+- The original live batch dashboard is not yet ported. Auto mode scans the built-in MissAV listings with a 15-page scan limit and queues up to three new videos per cycle.
 - GitHub Actions checks install dependencies, import the bot/scraper runtime, compile Python modules, and run core regression tests.
 - FileNext and WZGram still require a live end-to-end test with your actual BotNext secrets and Telegram channels. CI cannot validate external account credentials or upload permissions.
