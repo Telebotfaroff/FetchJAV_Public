@@ -9,7 +9,7 @@ The supplied `gitroff/Database` archive already has the correct data files. No n
 The Python bot reads:
 - `config/secrets.json` — shared credentials and Telegram admin IDs.
 - `fetchjav/settings.json` — FetchJAV worker and delivery settings.
-- `fetchjav/index.json` and `fetchjav/records/*` — existing FetchJAV upload index/history. The current Python bot does not yet write this history; that integration remains a follow-up.
+- `fetchjav/index.json` and `fetchjav/records/*` — existing FetchJAV upload index/history. The Python bot checks this index before download and writes successful delivery records after Telegram/FileNext uploads.
 
 The root `config/bot.json` is the TMJDLC worker configuration, so FetchJAV deliberately does not treat it as its own bot settings file.
 
@@ -50,6 +50,8 @@ The settings loader preserves the existing values and clamps worker counts to su
 - Runtime: Python 3.12
 - Install: `pip install -r requirements-bot.txt`
 - Start: `python bot.py`
+- Default dependency file: `requirements.txt` (includes `requirements-bot.txt`)
+- Worker process definition: `Procfile` (`worker: python bot.py`)
 
 BotNext must have `ffmpeg` and `ffprobe` available on PATH for media assembly.
 
@@ -57,4 +59,4 @@ BotNext must have `ffmpeg` and `ffprobe` available on PATH for media assembly.
 
 - Stop the Colab polling process before starting BotNext with the same Telegram token.
 - Test with one short video first and verify the Telegram thumbnail, duration and streaming metadata.
-- The Python branch remains a limited migration foundation. Search/prefix flows, bulk selection, cancellation, persistent FetchJAV upload-history writes, full settings controls and batch dashboard still require porting and integration tests.
+- The Python branch now includes direct URL fetch, MissAV code/prefix search, paginated listing results, individual downloads, multi-select/bulk queueing, duplicate checks, persistent upload history, separate Telegram dump and FileNext card destinations, and configurable download/assembly/upload worker limits from the private settings file. The full interactive settings editor, cancellation, Auto mode, and the original live batch dashboard are not yet ported. FileNext and WZGram must still pass live end-to-end tests with your credentials before this can be called production-verified.
