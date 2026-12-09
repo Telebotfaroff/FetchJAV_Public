@@ -1,9 +1,10 @@
+import asyncio
 import os
 import unittest
 from unittest.mock import patch
 
 from bot.config import apply_private_config
-from bot.pipeline import FetchPipeline
+from bot.pipeline import AdjustableSemaphore, FetchPipeline
 from bot.store import GitHubStore
 
 
@@ -46,6 +47,30 @@ class PythonBotCoreTests(unittest.TestCase):
             self.assertEqual(os.environ["API_ID"], "12345")
             self.assertEqual(os.environ["API_HASH"], "test-hash")
             self.assertEqual(os.environ["ALLOWED_USERS"], "111,222")
+
+
+class PythonBotAsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_adjustable_semaphore_can_raise_limit_live(self):
+        gate = AdjustableSemaphore(1)
+        async with gate:
+            await gate.resize(2)
+            async with gate:
+                self.assertEqual(gate._active, 2)
+
+    async def test_cancel_for_chat_only_cancels_matching_jobs(self):
+        pipeline = FetchPipeline.__new__(FetchPipeline)
+        task_a = asyncio.create_task(asyncio.sleep(30))
+        task_b = asyncio.create_task(asyncio.sleep(30))
+        pipeline._active = {
+            "a": {"chat_id": 100, "task": task_a},
+            "b": {"chat_id": 200, "task": task_b},
+        }
+        self.assertEqual(pipeline.cancel_for_chat(100), 1)
+        await asyncio.gather(task_a, return_exceptions=True)
+        self.assertTrue(task_a.cancelled())
+        self.assertFalse(task_b.done())
+        task_b.cancel()
+        await asyncio.gather(task_b, return_exceptions=True)
 
 
 if __name__ == "__main__":
