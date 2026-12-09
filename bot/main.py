@@ -3,14 +3,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import html
+import uuid
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command
-from aiogram.types import BotCommand, Message
+from aiogram import F
+from aiogram.types import BotCommand, Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
 from bot.config import Settings, apply_private_config
 from bot.pipeline import FetchPipeline
@@ -24,9 +27,11 @@ log = logging.getLogger("fetchjav")
 
 
 def is_allowed(message: Message, settings: Settings) -> bool:
-    return not settings.allowed_users or (
-        message.from_user is not None and message.from_user.id in settings.allowed_users
-    )
+    if message.from_user is None:
+        return False
+    if settings.allowed_users:
+        return message.from_user.id in settings.allowed_users
+    return os.getenv('ALLOW_PUBLIC_ACCESS', '').lower() == 'true'
 
 
 def supported_video_url(raw: str) -> bool:
@@ -62,7 +67,7 @@ async def main() -> None:
             "━━━━━━━━━━━━━━━━━━━━\n"
             "🟢 Bot is online.\n"
             "Sources: JableTV / MissAV\n"
-            "Use /fetch URL to add a video to the download queue."
+            "Use /fetch URL, /search CODE, or /browse LISTING_URL."
         )
 
     @dp.message(Command("fetch"))
@@ -96,6 +101,204 @@ async def main() -> None:
                 log.exception("Background fetch job failed: %s", url)
 
         asyncio.create_task(run_job())
+
+
+    listing_batches: dict[str, dict] = {}
+
+    def listing_markup(batch_id: str, batch: dict, page: int = 0) -> InlineKeyboardMarkup:
+        size = 8
+        start = page * size
+        rows = []
+        for index, entry in enumerate(batch["entries"][start:start + size], start=start):
+            code = str(entry.get("code") or entry.get("title") or "Video")[:18]
+            selected = index in batch["selected"]
+            rows.append([
+                InlineKeyboardButton(text="⬇️ " + code, callback_data=f"r:{batch_id}:{index}"),
+                InlineKeyboardButton(text=("☑ " if selected else "＋ ") + "Select", callback_data=f"t:{batch_id}:{index}"),
+            ])
+        pages = max(1, (len(batch["entries"]) + size - 1) // size)
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton(text="‹ Previous", callback_data=f"p:{batch_id}:{page-1}"))
+        nav.append(InlineKeyboardButton(text=f"{page+1}/{pages}", callback_data="noop"))
+        if page + 1 < pages:
+            nav.append(InlineKeyboardButton(text="Next ›", callback_data=f"p:{batch_id}:{page+1}"))
+        if nav:
+            rows.append(nav)
+        if batch["selected"]:
+            rows.append([InlineKeyboardButton(
+                text=f"🚀 Queue selected ({len(batch['selected'])})",
+                callback_data=f"s:{batch_id}"
+            )])
+        rows.append([InlineKeyboardButton(text=f"⚡ Queue all ({len(batch['entries'])})",
+                                          callback_data=f"a:{batch_id}")])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
+    def listing_text(batch: dict, page: int) -> str:
+        total = len(batch["entries"])
+        pages = max(1, (total + 7) // 8)
+        start = page * 8
+        lines = [
+            "🔎 <b>FETCHJAV · MISSAV RESULTS</b>",
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"🔍 Query: <code>{html.escape(batch['query'][:80])}</code>",
+            f"🎞 Results: <b>{total}</b> · 📄 Page: <b>{page+1}/{pages}</b>",
+            f"☑ Selected: <b>{len(batch['selected'])}</b>",
+            "",
+        ]
+        for n, item in enumerate(batch["entries"][start:start+8], start=start+1):
+            title = html.escape(str(item.get("title") or "Untitled")[:110])
+            duration = html.escape(str(item.get("duration") or ""))
+            lines.append(f"{n}. <b>{title}</b>" + (f" · {duration}" if duration else ""))
+        lines.append("\\nTap a video to queue it, or select multiple videos.")
+        return "\\n".join(lines)
+
+    async def open_listing(message: Message, query: str, entries: list[dict]) -> None:
+        if not entries:
+            await message.answer("No videos found for that search/listing.")
+            return
+        batch_id = uuid.uuid4().hex[:10]
+        batch = {
+            "query": query, "entries": entries, "selected": set(),
+            "chat_id": message.chat.id, "user_id": message.from_user.id,
+        }
+        listing_batches[batch_id] = batch
+        # Keep the in-memory selector bounded for long-running bot processes.
+        while len(listing_batches) > 30:
+            listing_batches.pop(next(iter(listing_batches)))
+        await message.answer(listing_text(batch, 0), parse_mode="HTML",
+                              reply_markup=listing_markup(batch_id, batch, 0))
+
+    async def queue_listing_entries(batch: dict, indices: list[int]) -> None:
+        queued = 0
+        for index in indices:
+            if index < 0 or index >= len(batch["entries"]):
+                continue
+            entry = batch["entries"][index]
+            url = str(entry.get("url") or "")
+            if not supported_video_url(url):
+                continue
+            status = await bot.send_message(batch["chat_id"], "⏳ Queued: " + html.escape(str(entry.get("title") or "Video")[:100]))
+            async def run_entry(video_url=url, status_message=status, chat=batch["chat_id"]):
+                try:
+                    await pipeline.fetch_and_deliver(url=video_url, chat_id=chat, status_message=status)
+                except Exception:
+                    log.exception("Queued listing download failed: %s", video_url)
+            asyncio.create_task(run_entry())
+            queued += 1
+        batch["selected"].clear()
+        return queued
+
+    @dp.message(Command("search"))
+    async def search_command(message: Message) -> None:
+        if not is_allowed(message, settings):
+            await message.answer("Access denied.")
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            await message.answer("Usage: <code>/search ABF-399</code> or <code>/search ABF</code>", parse_mode="HTML")
+            return
+        query = parts[1].strip()
+        status = await message.answer("🔎 Searching MissAV and scanning result pages…")
+        try:
+            from M3U8Sites.SiteMissAV import MissAVBrowser
+            search_url = f"https://missav.ai/search/{quote(query, safe='')}"
+            result = await asyncio.to_thread(
+                MissAVBrowser.fetch_all_pages, search_url,
+                max_pages=30, delay=0.2, request_timeout=12
+            )
+            await status.delete()
+            await open_listing(message, query, result.get("videos", []))
+        except Exception as exc:
+            await status.edit_text("❌ Search failed: " + html.escape(str(exc)[:400]))
+
+    @dp.message(Command("browse"))
+    async def browse_command(message: Message) -> None:
+        if not is_allowed(message, settings):
+            await message.answer("Access denied.")
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            await message.answer("Usage: <code>/browse https://missav.ai/dm…</code>", parse_mode="HTML")
+            return
+        url = parts[1].strip()
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() not in {"missav.ai", "missav.ws"}:
+            await message.answer("Please provide a MissAV listing URL.")
+            return
+        status = await message.answer("📄 Scanning MissAV listing pages…")
+        try:
+            from M3U8Sites.SiteMissAV import MissAVBrowser
+            result = await asyncio.to_thread(
+                MissAVBrowser.fetch_all_pages, url,
+                max_pages=50, delay=0.2, request_timeout=12
+            )
+            await status.delete()
+            await open_listing(message, url, result.get("videos", []))
+        except Exception as exc:
+            await status.edit_text("❌ Listing scan failed: " + html.escape(str(exc)[:400]))
+
+    @dp.callback_query()
+    async def listing_callbacks(query: CallbackQuery) -> None:
+        data = query.data or ""
+        if data == "noop":
+            await query.answer()
+            return
+        if not data or data[0] not in {"r", "t", "p", "s", "a"}:
+            return
+        if not is_allowed(query.message, settings):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        parts = data.split(":")
+        if len(parts) < 2:
+            await query.answer("Invalid action.", show_alert=True)
+            return
+        batch_id = parts[1]
+        batch = listing_batches.get(batch_id)
+        if not batch or batch["chat_id"] != query.message.chat.id or batch["user_id"] != query.from_user.id:
+            await query.answer("This result list expired.", show_alert=True)
+            return
+        action = parts[0]
+        if action == "p":
+            page = max(0, min(int(parts[2]), max(0, (len(batch["entries"])-1)//8)))
+            await query.answer()
+            await query.message.edit_text(listing_text(batch, page), parse_mode="HTML",
+                                          reply_markup=listing_markup(batch_id, batch, page))
+            return
+        if action == "t":
+            index = int(parts[2])
+            if index in batch["selected"]:
+                batch["selected"].remove(index)
+            else:
+                batch["selected"].add(index)
+            page = index // 8
+            await query.answer("Selection updated.")
+            await query.message.edit_text(listing_text(batch, page), parse_mode="HTML",
+                                          reply_markup=listing_markup(batch_id, batch, page))
+            return
+        if action == "r":
+            index = int(parts[2])
+            if index < 0 or index >= len(batch["entries"]):
+                await query.answer("Video not found.", show_alert=True)
+                return
+            url = str(batch["entries"][index].get("url") or "")
+            await query.answer("Queued.")
+            status = await query.message.answer("⏳ Starting selected video…")
+            async def run_single():
+                try:
+                    await pipeline.fetch_and_deliver(url=url, chat_id=batch["chat_id"], status_message=status)
+                except Exception:
+                    log.exception("Selected video failed: %s", url)
+            asyncio.create_task(run_single())
+            return
+        indices = sorted(batch["selected"]) if action == "s" else list(range(len(batch["entries"])))
+        if action == "s" and not indices:
+            await query.answer("Select at least one video first.", show_alert=True)
+            return
+        await query.answer(f"Queueing {len(indices)} videos…")
+        queued = await queue_listing_entries(batch, indices)
+        await query.message.answer(f"✅ Queued {queued} video(s).")
+        await query.message.edit_reply_markup(reply_markup=listing_markup(batch_id, batch, 0))
 
     @dp.message(Command("help"))
     async def help_command(message: Message) -> None:
@@ -142,6 +345,8 @@ async def main() -> None:
     await bot.set_my_commands([
         BotCommand(command="start", description="Open FetchJAV"),
         BotCommand(command="fetch", description="Fetch a video from a supported URL"),
+        BotCommand(command="search", description="Search MissAV by code or prefix"),
+        BotCommand(command="browse", description="Browse a MissAV listing URL"),
         BotCommand(command="help", description="Show help"),
         BotCommand(command="status", description="Show runtime status"),
         BotCommand(command="settings", description="Show saved settings"),
