@@ -250,6 +250,7 @@ class FetchPipeline:
                         int(card_chat), card, disable_web_page_preview=False
                     )
                     result["filenext_url"] = share_url
+                    result["filenext_file_id"] = uploaded.get("file_id")
                     result["filenext_card_message_id"] = sent_card.message_id
                     result["filenext_chat_id"] = int(card_chat)
                     await self._save_history(
