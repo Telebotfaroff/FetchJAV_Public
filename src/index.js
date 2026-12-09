@@ -941,6 +941,7 @@ function mainMenuText() {
 }
 function mainMenuKeyboard() {
   return new InlineKeyboard()
+    .text("🔎 Search MissAV", "searchprompt").row()
     .text("📊 Live status", "panel:status")
     .text("⚙️ Settings", "settings:home").row()
     .text("🤖 Auto mode", "panel:auto")
@@ -949,6 +950,18 @@ function mainMenuKeyboard() {
 bot.command("start", async ctx => {
   if (!allowed(ctx)) return ctx.reply("Access denied.");
   await ctx.reply(mainMenuText(), { parse_mode: "HTML", reply_markup: mainMenuKeyboard() });
+});
+bot.callbackQuery("searchprompt", async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  pendingMissavSearches.add(String(ctx.from.id));
+  await ctx.answerCallbackQuery();
+  await ctx.reply(
+    "🔎 <b>MISSAV ADVANCED SEARCH</b>\n\n" +
+    "Send a video code or prefix:\n" +
+    "• <code>ABF-389</code> — search a specific video code\n" +
+    "• <code>ABF</code> — search the complete code prefix and scan its pages",
+    { parse_mode: "HTML" }
+  );
 });
 bot.command("search", async ctx => {
   if (!allowed(ctx)) return ctx.reply("Access denied.");
