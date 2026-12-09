@@ -301,6 +301,13 @@ class FetchPipeline:
                     await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading to FileNext…")
                     uploaded = await self.file_next.upload(str(video_path))
                     share_url = uploaded["share_url"]
+                    result["filenext_url"] = share_url
+                    result["filenext_file_id"] = uploaded.get("file_id")
+                    result["filenext_chat_id"] = int(card_chat)
+                    await self._save_history(
+                        code=code, source=source, url=url, title=title,
+                        metadata=assembled, result=result, destination=destination,
+                    )
                     card = (
                         "☁️ <b>FETCHJAV · FILENEXT VIDEO</b>\n"
                         "━━━━━━━━━━━━━━━━━━━━\n"
@@ -311,14 +318,7 @@ class FetchPipeline:
                     sent_card = await self.bot.send_message(
                         int(card_chat), card, disable_web_page_preview=False
                     )
-                    result["filenext_url"] = share_url
-                    result["filenext_file_id"] = uploaded.get("file_id")
                     result["filenext_card_message_id"] = sent_card.message_id
-                    result["filenext_chat_id"] = int(card_chat)
-                    await self._save_history(
-                        code=code, source=source, url=url, title=title,
-                        metadata=assembled, result=result, destination=destination,
-                    )
 
             await status_message.edit_text(
                 f"✅ <b>{safe_title[:180]}</b>\n"
