@@ -81,6 +81,15 @@ class FetchPipeline:
             1, min(8, int(self.worker_settings.get("filenext_chunk_workers", 4)))
         )
 
+    def cancel_for_chat(self, chat_id: int) -> int:
+        tasks = [
+            item.get("task") for item in self._active.values()
+            if item.get("chat_id") == chat_id and item.get("task") is not None
+        ]
+        for task in tasks:
+            task.cancel()
+        return len(tasks)
+
     @staticmethod
     def _identity(url: str, info: dict[str, Any] | None = None) -> tuple[str, str]:
         host = (urlparse(url).hostname or "").lower()
@@ -240,7 +249,7 @@ class FetchPipeline:
             self._reserved_urls.add(canonical)
         job_id = f"{chat_id}:{asyncio.get_running_loop().time():.6f}"
         job_dir = self.storage / job_id.replace(":", "_")
-        self._active[job_id] = {"url": url, "stage": "queued", "directory": str(job_dir)}
+        self._active[job_id] = {"url": url, "stage": "queued", "directory": str(job_dir), "chat_id": chat_id, "task": asyncio.current_task()}
         try:
             job_dir.mkdir(parents=True, exist_ok=True)
             async with self.download_slots:
@@ -319,6 +328,12 @@ class FetchPipeline:
                 + ("⚠️ History sync needs retry." if result.get("history_saved") is False else "🗃 History saved.")
             )
             return result
+        except asyncio.CancelledError:
+            try:
+                await status_message.edit_text("🛑 <b>FetchJAV job cancelled.</b>")
+            except Exception:
+                pass
+            raise
         except Exception as exc:
             log.exception("Fetch/delivery failed for %s", url)
             await status_message.edit_text("❌ <b>FetchJAV failed</b>\n<code>" + html.escape(str(exc)[:700]) + "</code>")
