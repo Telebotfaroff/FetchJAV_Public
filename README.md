@@ -1,6 +1,6 @@
 # FetchJAV — Python Telegram Bot
 
-This is the Python-only BotNext deployment branch. The Node.js bot manifest has been removed from this branch; the existing `main` branch is unchanged.
+This is the Python-only BotNext deployment branch. The unused Node.js bot source and manifest have been removed from this branch; the existing `main` branch is unchanged. BotNext runs only the Python entry point.
 
 ## Features
 
