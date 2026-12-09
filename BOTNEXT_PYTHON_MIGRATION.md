@@ -27,4 +27,4 @@ The `py` branch is a Python-only deployment track. The existing `main` branch re
 - [ ] Port Auto mode and live dashboards.
 - [ ] Add parity tests and BotNext deployment validation.
 
-The initial entry point intentionally reports that production download handlers are not yet migrated. Do not deploy this branch for production until the remaining items are complete.
+The Python edition now has a first end-to-end `/fetch URL` path for supported JableTV and MissAV video pages: inspect, download segments, assemble MP4, and deliver through WZGram with duration/dimensions. This is an early migration milestone, not feature parity. FileNext routing, MissAV listing/search, settings UI, history/deduplication, Auto mode, and production regression tests are still pending. Do not switch production traffic until those are completed and tested.
