@@ -179,6 +179,10 @@ async def main() -> None:
                         )
                     except Exception:
                         pass
+                if not state["running"]:
+                    break
+                if len(state["seen"]) > 5000:
+                    state["seen"].clear()
                 await asyncio.sleep(max(15, int(os.getenv("AUTO_SCAN_INTERVAL_SECONDS", "60"))))
         finally:
             state["running"] = False
@@ -590,6 +594,9 @@ async def main() -> None:
         if not is_allowed(message, settings):
             await message.answer("Access denied.")
             return
+        auto_state = auto_runs.get(message.chat.id)
+        if auto_state:
+            auto_state["running"] = False
         cancelled = pipeline.cancel_for_chat(message.chat.id)
         if cancelled:
             await message.answer(f"🛑 Cancellation requested for {cancelled} job(s).")
