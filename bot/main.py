@@ -423,11 +423,19 @@ async def main() -> None:
             )
             return
         value = parts[1].strip()
-        if value.lower() != "off" and not (value.startswith("-") and value[1:].isdigit()):
+        if value.lower() != "off" and not value.lstrip("-").isdigit():
             await message.answer("Send a numeric Telegram channel/chat ID, or <code>off</code>.", parse_mode="HTML")
             return
         value = value.lower() if value.lower() == "off" else value
         try:
+            if value != "off":
+                target_chat = await bot.get_chat(value)
+                member = await bot.get_chat_member(target_chat.id, (await bot.get_me()).id)
+                member_status = getattr(member.status, "value", str(member.status))
+                if member_status not in {"administrator", "creator"}:
+                    await message.answer("❌ The bot must be an administrator in that channel.")
+                    return
+                value = str(target_chat.id)
             await store.save_worker_settings({
                 "filenext_chat": value,
                 "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
