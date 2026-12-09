@@ -283,7 +283,12 @@ class FetchPipeline:
                 destination = str(self.worker_settings.get("upload_destination", "telegram")).lower()
                 if destination not in {"telegram", "filenext", "both"}:
                     raise RuntimeError("Invalid upload_destination setting; choose telegram, filenext, or both")
-                dump_channel = self.worker_settings.get("dump_channel") or os.getenv("UPLOAD_CHAT_ID") or chat_id
+                configured_dump = self.worker_settings.get("dump_channel")
+                if str(configured_dump or "").lower() == "off":
+                    dump_channel = chat_id
+                else:
+                    dump_channel = configured_dump or os.getenv("UPLOAD_CHAT_ID") or chat_id
+                    dump_channel = int(dump_channel)
                 if destination in ("telegram", "both"):
                     self._active[job_id]["stage"] = "telegram_upload"
                     await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading to Telegram…")
