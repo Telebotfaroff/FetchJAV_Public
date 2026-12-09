@@ -96,15 +96,21 @@ class GitHubStore:
 
     async def load_worker_settings(self) -> dict:
         data = await self.read_json(self.settings_path, {}) or {}
+        quality = str(data.get("default_quality", "720")).lower()
+        if quality not in {"highest", "1080", "720", "480", "360"}:
+            quality = "highest"
+        destination = str(data.get("upload_destination", "telegram")).lower()
+        if destination not in {"telegram", "filenext", "both"}:
+            destination = "telegram"
         return {
             "download_workers": max(1, min(3, int(data.get("download_workers", 1)))),
             "assembly_workers": max(1, min(3, int(data.get("assembly_workers", 1)))),
             "upload_workers": max(1, min(3, int(data.get("upload_workers", 1)))),
             "segment_workers": max(1, min(16, int(data.get("segment_workers", 8)))),
             "filenext_chunk_workers": max(1, min(8, int(data.get("filenext_chunk_workers", 6)))),
-            "default_quality": str(data.get("default_quality", "720")),
+            "default_quality": quality,
             "dump_channel": data.get("dump_channel", ""),
-            "upload_destination": str(data.get("upload_destination", "telegram")).lower(),
+            "upload_destination": destination,
             "filenext_chat": str(data.get("filenext_chat", "off")),
         }
 
