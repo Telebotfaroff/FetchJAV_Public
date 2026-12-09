@@ -64,6 +64,8 @@ class FileNextClient:
                                     data = await response.json(content_type=None)
                                 except Exception:
                                     data = {"message": (await response.text())[:500]}
+                                if not isinstance(data, dict):
+                                    raise FileNextError("FileNext returned an invalid upload response")
                                 if response.status < 200 or response.status >= 300:
                                     raise FileNextError(data.get("error") or data.get("message") or f"FileNext HTTP {response.status}")
                         if not data.get("file_id") or not data.get("share_url"):
@@ -139,9 +141,13 @@ class FileNextClient:
                     failure = last
                     return
 
-        await asyncio.gather(*(worker() for _ in range(min(self.chunk_workers, part_count))))
-        if failure:
-            raise FileNextError(str(failure))
+        results = await asyncio.gather(
+            *(worker() for _ in range(min(self.chunk_workers, part_count))),
+            return_exceptions=True,
+        )
+        worker_error = failure or next((item for item in results if isinstance(item, Exception)), None)
+        if worker_error:
+            raise FileNextError(str(worker_error))
         completed = await self._json(session, f"/uploads/{upload_id}/complete", key)
         if not completed.get("file_id") or not completed.get("share_url"):
             raise FileNextError("FileNext completion did not return a file ID and share URL")
