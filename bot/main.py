@@ -9,7 +9,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.enums import ParseMode
 from aiogram.client.default import DefaultBotProperties
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import BotCommand, Message
 
 from bot.config import Settings, apply_private_config
 from bot.store import GitHubStore
@@ -99,10 +99,10 @@ async def main() -> None:
 
     me = await bot.get_me()
     await bot.set_my_commands([
-        {"command": "start", "description": "Open FetchJAV"},
-        {"command": "help", "description": "Show help"},
-        {"command": "status", "description": "Show runtime status"},
-        {"command": "settings", "description": "Show saved settings"},
+        BotCommand(command="start", description="Open FetchJAV"),
+        BotCommand(command="help", description="Show help"),
+        BotCommand(command="status", description="Show runtime status"),
+        BotCommand(command="settings", description="Show saved settings"),
     ])
     log.info("Authenticated as @%s", me.username)
     log.info("Python runtime ready; storage=%s", settings.download_dir)
