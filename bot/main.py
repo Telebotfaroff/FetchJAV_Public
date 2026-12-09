@@ -357,6 +357,7 @@ async def main() -> None:
             "⚙️ <b>FETCHJAV · CONTROL PANEL</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             f"📡 Delivery: <b>{html.escape(str(worker_settings['upload_destination']))}</b>\n"
+            f"🗂 FileNext card chat: <code>{html.escape(str(worker_settings['filenext_chat'] or 'off'))}</code>\n"
             f"🎞 Quality: <b>{html.escape(str(worker_settings['default_quality']))}</b>\n"
             f"⬇️ Download workers: <b>{worker_settings['download_workers']}/3</b>\n"
             f"🧩 Assembly workers: <b>{worker_settings['assembly_workers']}/3</b>\n"
@@ -405,8 +406,41 @@ async def main() -> None:
             "/search CODE — Search MissAV by code or prefix\n"
             "/browse URL — Scan a MissAV listing\n"
             "/status — Runtime status\n"
-            "/settings — Saved delivery settings"
+            "/settings — Configure delivery and workers\n/setfilenextchat ID — Set FileNext card channel"
         )
+
+
+    @dp.message(Command("setfilenextchat"))
+    async def set_filenext_chat(message: Message) -> None:
+        if not is_allowed(message, settings):
+            await message.answer("Access denied.")
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts) < 2:
+            await message.answer(
+                "Usage: <code>/setfilenextchat -1001234567890</code> or <code>/setfilenextchat off</code>",
+                parse_mode="HTML",
+            )
+            return
+        value = parts[1].strip()
+        if value.lower() != "off" and not (value.startswith("-") and value[1:].isdigit()):
+            await message.answer("Send a numeric Telegram channel/chat ID, or <code>off</code>.", parse_mode="HTML")
+            return
+        value = value.lower() if value.lower() == "off" else value
+        try:
+            await store.save_worker_settings({
+                "filenext_chat": value,
+                "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            })
+            worker_settings["filenext_chat"] = value
+            await pipeline.update_worker_settings({"filenext_chat": value})
+            await message.answer(
+                "✅ FileNext card destination saved: <code>" + html.escape(value) + "</code>",
+                parse_mode="HTML",
+            )
+        except Exception:
+            log.exception("Could not save FileNext card destination")
+            await message.answer("❌ Could not save the FileNext card destination. Check GitHub database write access.")
 
     @dp.message(Command("status"))
     async def status(message: Message) -> None:
