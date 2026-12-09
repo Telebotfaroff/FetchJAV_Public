@@ -247,6 +247,54 @@ async def main() -> None:
         if data == "noop":
             await query.answer()
             return
+
+        if data.startswith("cfg:"):
+            if not is_allowed(query.message, settings):
+                await query.answer("Access denied.", show_alert=True)
+                return
+            parts = data.split(":")
+            if len(parts) != 3:
+                await query.answer("Invalid setting.", show_alert=True)
+                return
+            key, raw_value = parts[1], parts[2]
+            allowed_values = {
+                "upload_destination": {"telegram", "filenext", "both"},
+                "default_quality": {"highest", "1080", "720", "480", "360"},
+            }
+            limits = {
+                "download_workers": 3, "assembly_workers": 3,
+                "upload_workers": 3, "segment_workers": 16,
+                "filenext_chunk_workers": 8,
+            }
+            if key in allowed_values:
+                if raw_value not in allowed_values[key]:
+                    await query.answer("Invalid setting value.", show_alert=True)
+                    return
+                value = raw_value
+            elif key in limits:
+                try:
+                    value = int(raw_value)
+                except ValueError:
+                    value = 0
+                if value < 1 or value > limits[key]:
+                    await query.answer("Invalid worker count.", show_alert=True)
+                    return
+            else:
+                await query.answer("Unknown setting.", show_alert=True)
+                return
+            changes = {key: value, "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}
+            try:
+                await store.save_worker_settings(changes)
+                changes.pop("updated_at", None)
+                await pipeline.update_worker_settings(changes)
+                worker_settings.update(changes)
+                await query.answer("Saved and applied.")
+                await query.message.edit_text(settings_text(), parse_mode="HTML",
+                                              reply_markup=settings_markup())
+            except Exception as exc:
+                log.exception("Could not save runtime setting %s", key)
+                await query.answer("Could not save setting.", show_alert=True)
+            return
         if not data or data[0] not in {"r", "t", "p", "s", "a"}:
             return
         if not is_allowed(query.message, settings):
@@ -303,6 +351,49 @@ async def main() -> None:
         await query.message.answer(f"✅ Queued {queued} video(s).")
         await query.message.edit_reply_markup(reply_markup=listing_markup(batch_id, batch, 0))
 
+
+    def settings_text() -> str:
+        return (
+            "⚙️ <b>FETCHJAV · CONTROL PANEL</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"📡 Delivery: <b>{html.escape(str(worker_settings['upload_destination']))}</b>\n"
+            f"🎞 Quality: <b>{html.escape(str(worker_settings['default_quality']))}</b>\n"
+            f"⬇️ Download workers: <b>{worker_settings['download_workers']}/3</b>\n"
+            f"🧩 Assembly workers: <b>{worker_settings['assembly_workers']}/3</b>\n"
+            f"⬆️ Upload workers: <b>{worker_settings['upload_workers']}/3</b>\n"
+            f"🧵 Segments/video: <b>{worker_settings['segment_workers']}/16</b>\n"
+            f"📦 FileNext chunk workers: <b>{worker_settings['filenext_chunk_workers']}/8</b>\n\n"
+            "Changes are saved to your private GitHub database and applied immediately."
+        )
+
+    def settings_markup() -> InlineKeyboardMarkup:
+        rows = [
+            [InlineKeyboardButton(text=("✓ " if worker_settings["upload_destination"] == value else "") + label,
+                                  callback_data=f"cfg:upload_destination:{value}")
+             for value, label in (("telegram", "Telegram"), ("filenext", "FileNext"), ("both", "Both"))],
+            [InlineKeyboardButton(text=("✓ " if str(worker_settings["default_quality"]) == value else "") + label,
+                                  callback_data=f"cfg:default_quality:{value}")
+             for value, label in (("highest", "Best"), ("1080", "1080p"), ("720", "720p"), ("480", "480p"), ("360", "360p"))],
+        ]
+        for key, label, maximum in (
+            ("download_workers", "⬇️ Download", 3),
+            ("assembly_workers", "🧩 Assembly", 3),
+            ("upload_workers", "⬆️ Upload", 3),
+        ):
+            rows.append([InlineKeyboardButton(
+                text=f"{label} {value}" + (" ✓" if int(worker_settings[key]) == value else ""),
+                callback_data=f"cfg:{key}:{value}"
+            ) for value in range(1, maximum + 1)])
+        rows.append([InlineKeyboardButton(
+            text=f"🧵 Segments/video {value}" + (" ✓" if int(worker_settings["segment_workers"]) == value else ""),
+            callback_data=f"cfg:segment_workers:{value}"
+        ) for value in (2, 4, 8, 12, 16)])
+        rows.append([InlineKeyboardButton(
+            text=f"📦 FileNext chunks {value}" + (" ✓" if int(worker_settings["filenext_chunk_workers"]) == value else ""),
+            callback_data=f"cfg:filenext_chunk_workers:{value}"
+        ) for value in (1, 2, 4, 6, 8)])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
     @dp.message(Command("help"))
     async def help_command(message: Message) -> None:
         if not is_allowed(message, settings):
@@ -337,15 +428,7 @@ async def main() -> None:
         if not is_allowed(message, settings):
             await message.answer("Access denied.")
             return
-        await message.answer(
-            "⚙️ <b>FETCHJAV · SAVED SETTINGS</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"Delivery: <b>{worker_settings['upload_destination']}</b>\n"
-            f"Dump channel: <code>{worker_settings['dump_channel'] or 'Not configured'}</code>\n"
-            f"FileNext chat: <code>{worker_settings['filenext_chat'] or 'off'}</code>\n"
-            f"Download / upload: <b>{worker_settings['download_workers']} / "
-            f"{worker_settings['upload_workers']}</b>"
-        )
+        await message.answer(settings_text(), parse_mode="HTML", reply_markup=settings_markup())
 
     await bot.set_my_commands([
         BotCommand(command="start", description="Open FetchJAV"),
