@@ -78,9 +78,11 @@ The bot loads these values from `config/secrets.json` (recognized aliases includ
 
 - `DOWNLOAD_DIR=./downloads`
 - `MAX_PENDING_JOBS=10` (1–50)
-- `LOG_LEVEL=INFO`
+- `AUTO_SCAN_INTERVAL_SECONDS=60`
+- `FILENEXT_CHUNK_WORKERS=6`
 - `FILENEXT_API_BASE=https://openfile.one/api/v1`
 - `FILENEXT_TIMEOUT_SECONDS=900`
+- `LOG_LEVEL=INFO`
 
 Worker counts and quality are loaded from `fetchjav/settings.json` and can be changed in `/settings`.
 
