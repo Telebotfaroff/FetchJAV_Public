@@ -19,6 +19,31 @@ from bot.filenext import FileNextClient
 log = logging.getLogger("fetchjav.pipeline")
 
 
+class AdjustableSemaphore:
+    """A resizable async concurrency gate for live bot settings."""
+
+    def __init__(self, limit: int):
+        self._limit = max(1, int(limit))
+        self._active = 0
+        self._condition = asyncio.Condition()
+
+    async def __aenter__(self):
+        async with self._condition:
+            await self._condition.wait_for(lambda: self._active < self._limit)
+            self._active += 1
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        async with self._condition:
+            self._active = max(0, self._active - 1)
+            self._condition.notify_all()
+
+    async def resize(self, limit: int) -> None:
+        async with self._condition:
+            self._limit = max(1, int(limit))
+            self._condition.notify_all()
+
+
 class FetchPipeline:
     """Python-native inspect → download → assemble → Telegram/FileNext delivery."""
 
@@ -30,9 +55,9 @@ class FetchPipeline:
         self.root = Path(__file__).resolve().parent.parent
         self.storage = Path(settings.download_dir).resolve()
         self.storage.mkdir(parents=True, exist_ok=True)
-        self.download_slots = asyncio.Semaphore(worker_settings["download_workers"])
-        self.assembly_slots = asyncio.Semaphore(worker_settings["assembly_workers"])
-        self.upload_slots = asyncio.Semaphore(worker_settings["upload_workers"])
+        self.download_slots = AdjustableSemaphore(worker_settings["download_workers"])
+        self.assembly_slots = AdjustableSemaphore(worker_settings["assembly_workers"])
+        self.upload_slots = AdjustableSemaphore(worker_settings["upload_workers"])
         self._active: dict[str, dict[str, Any]] = {}
         self._identity_lock = asyncio.Lock()
         self._reserved_urls: set[str] = set()
@@ -44,6 +69,17 @@ class FetchPipeline:
     @property
     def active_count(self) -> int:
         return len(self._active)
+
+    async def update_worker_settings(self, changes: dict[str, Any]) -> None:
+        self.worker_settings.update(changes)
+        await asyncio.gather(
+            self.download_slots.resize(self.worker_settings["download_workers"]),
+            self.assembly_slots.resize(self.worker_settings["assembly_workers"]),
+            self.upload_slots.resize(self.worker_settings["upload_workers"]),
+        )
+        self.file_next.chunk_workers = max(
+            1, min(8, int(self.worker_settings.get("filenext_chunk_workers", 4)))
+        )
 
     @staticmethod
     def _identity(url: str, info: dict[str, Any] | None = None) -> tuple[str, str]:
