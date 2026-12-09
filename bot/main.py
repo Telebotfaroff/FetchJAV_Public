@@ -150,8 +150,8 @@ async def main() -> None:
             title = html.escape(str(item.get("title") or "Untitled")[:110])
             duration = html.escape(str(item.get("duration") or ""))
             lines.append(f"{n}. <b>{title}</b>" + (f" · {duration}" if duration else ""))
-        lines.append("\\nTap a video to queue it, or select multiple videos.")
-        return "\\n".join(lines)
+        lines.append("\nTap a video to queue it, or select multiple videos.")
+        return "\n".join(lines)
 
     async def open_listing(message: Message, query: str, entries: list[dict]) -> None:
         if not entries:
