@@ -34,7 +34,7 @@ def supported_video_url(raw: str) -> bool:
     host = (parsed.hostname or "").lower()
     return (
         parsed.scheme in ("http", "https")
-        and (host == "jable.tv" or host.endswith(".jable.tv") or host == "missav.ws")
+        and (host == "jable.tv" or host.endswith(".jable.tv") or host in {"missav.ws", "missav.ai"})
     )
 
 
@@ -45,13 +45,12 @@ async def main() -> None:
     settings = Settings.from_env()
     worker_settings = await store.load_worker_settings()
     Path(settings.download_dir).mkdir(parents=True, exist_ok=True)
-    pipeline = FetchPipeline(settings, worker_settings)
-
     bot = Bot(
         settings.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher()
+    pipeline = FetchPipeline(settings, worker_settings, bot)
 
     @dp.message(Command("start"))
     async def start(message: Message) -> None:
@@ -149,7 +148,7 @@ async def main() -> None:
     ])
     me = await bot.get_me()
     log.info("Authenticated as @%s", me.username)
-    log.info("Python runtime ready; storage=%s", settings.download_dir)
+    log.info("Python runtime ready; storage=%s; FileNext=%s", settings.download_dir, "configured" if pipeline.file_next.configured else "not configured")
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
