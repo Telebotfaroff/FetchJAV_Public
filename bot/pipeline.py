@@ -36,6 +36,7 @@ class FetchPipeline:
         self._active: dict[str, dict[str, Any]] = {}
         self._identity_lock = asyncio.Lock()
         self._reserved_urls: set[str] = set()
+        self.max_pending_jobs = max(1, min(50, int(os.getenv("MAX_PENDING_JOBS", "10"))))
         self._client: Client | None = None
         self._client_lock = asyncio.Lock()
         self.file_next = FileNextClient(worker_settings.get("filenext_chunk_workers"))
@@ -174,6 +175,11 @@ class FetchPipeline:
             if canonical in self._reserved_urls:
                 await status_message.edit_text("⏳ This video is already queued in FetchJAV.")
                 return {"duplicate": True, "queued": True, "code": code}
+            if len(self._active) >= self.max_pending_jobs:
+                await status_message.edit_text(
+                    f"⚠️ FetchJAV queue is full ({self.max_pending_jobs} jobs). Try again when a job finishes."
+                )
+                return {"rejected": True, "reason": "queue_full"}
             if self.store is not None:
                 existing = await self.store.find_existing(code, url)
                 if existing:
@@ -186,9 +192,9 @@ class FetchPipeline:
             self._reserved_urls.add(canonical)
         job_id = f"{chat_id}:{asyncio.get_running_loop().time():.6f}"
         job_dir = self.storage / job_id.replace(":", "_")
-        job_dir.mkdir(parents=True, exist_ok=True)
         self._active[job_id] = {"url": url, "stage": "queued", "directory": str(job_dir)}
         try:
+            job_dir.mkdir(parents=True, exist_ok=True)
             async with self.download_slots:
                 self._active[job_id]["stage"] = "inspecting"
                 await status_message.edit_text("🔎 <b>FETCHJAV</b>\nInspecting video page…")
