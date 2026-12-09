@@ -25,7 +25,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-bot.txt
       - name: Import bot and scraper runtime
-        run: python -c "import bot.main, M3U8Sites; print('Python bot and scraper imports: OK')"
+        run: |
+          python -c 'import bot.main, M3U8Sites; print("Python bot and scraper imports: OK")'
       - name: Compile Python bot and scraper modules
         run: python -m compileall -q bot worker M3U8Sites
       - name: Run core regression tests
