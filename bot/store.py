@@ -94,6 +94,24 @@ class GitHubStore:
         secrets = await self.read_json(self.secrets_path, {}) or {}
         return {"secrets": secrets, "bot": {}}
 
+    async def save_file_next_keys(self, raw_keys: str) -> int:
+        keys = list(dict.fromkeys(
+            value.strip() for value in str(raw_keys or "").replace(";", ",").replace("\n", ",").split(",")
+            if value.strip()
+        ))
+        if not keys or any(len(key) > 512 or any(ch.isspace() for ch in key) for key in keys):
+            raise ValueError("Invalid FileNext API key format.")
+        secrets = await self.read_json(self.secrets_path, {}) or {}
+        if not isinstance(secrets, dict):
+            raise RuntimeError("Private secrets document is not a JSON object.")
+        secrets["FILENEXT_API_KEYS"] = keys
+        for alias in ("FILENEXT_API_KEY", "FILENEXT_KEYS", "OPENFILE_API_KEY"):
+            secrets.pop(alias, None)
+        await self.write_json(
+            self.secrets_path, secrets, "FetchJAV Python: update FileNext API credentials"
+        )
+        return len(keys)
+
     async def load_worker_settings(self) -> dict:
         data = await self.read_json(self.settings_path, {}) or {}
         quality = str(data.get("default_quality", "720")).lower()
