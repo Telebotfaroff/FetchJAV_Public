@@ -975,10 +975,24 @@ class M3U8Crawler:
                 try:
                     while True:
                         try:
-                            proc.wait(timeout=0.3); break
+                            proc.wait(timeout=0.5); break
                         except subprocess.TimeoutExpired:
                             if self._cancel_job:
                                 proc.kill(); proc.wait(); return False
+                            phase_callback = getattr(self, '_phase_callback', None)
+                            if phase_callback:
+                                try:
+                                    total_bytes = max(1, os.path.getsize(merged_ts))
+                                    current_bytes = (
+                                        os.path.getsize(out_mp4)
+                                        if os.path.isfile(out_mp4) else 0
+                                    )
+                                    phase_callback(
+                                        'remuxing', min(current_bytes, total_bytes),
+                                        total_bytes
+                                    )
+                                except Exception:
+                                    pass
                 finally:
                     self._ffmpeg_proc = None
         except Exception as e:
