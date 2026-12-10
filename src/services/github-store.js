@@ -161,3 +161,41 @@ function clampFileNextWorkers(value, fallback) {
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) ? Math.max(1, Math.min(8, n)) : fallback;
 }
+
+
+export class FileNextModeStore extends GitHubStore {
+  async loadSettings() {
+    const v=await this.readJson("fetchjav/filenext-mode/settings.json",{});
+    return {download_workers:modeWorkers(v.download_workers,5),assembly_workers:modeWorkers(v.assembly_workers,2),
+      upload_workers:modeWorkers(v.upload_workers,5),segment_workers:clampSegmentWorkers(v.segment_workers,12),
+      default_quality:["highest","1080","720","480","360"].includes(v.default_quality)?v.default_quality:"highest"};
+  }
+  async saveSettings(value) {
+    const old=await this.readJson("fetchjav/filenext-mode/settings.json",{});
+    const v={...old,...value,schema_version:1,updated_at:new Date().toISOString()};
+    for(const k of ["download_workers","assembly_workers","upload_workers"])v[k]=modeWorkers(v[k],5);
+    v.segment_workers=clampSegmentWorkers(v.segment_workers,12);
+    if(!["highest","1080","720","480","360"].includes(v.default_quality))v.default_quality="highest";
+    return this.writeJson("fetchjav/filenext-mode/settings.json",v,"FetchJAV: update FileNext mode settings");
+  }
+  async isUploaded(code,url) {
+    const idx=await this.readJson("fetchjav/filenext-mode/index.json",{records:{}});
+    const key=String(code||"").toUpperCase();
+    if(key&&idx.records?.[key])return idx.records[key];
+    const normalized=canonicalUrl(url);
+    return Object.values(idx.records||{}).find(v=>v.canonical_url===normalized)||null;
+  }
+  async saveUpload(record) {
+    const code=String(record.code||"").toUpperCase();
+    if(!code)throw Error("Missing video code for FileNext mode history.");
+    const path="fetchjav/filenext-mode/index.json",idx=await this.readJson(path,{schema_version:1,records:{}});
+    if(idx.records?.[code])return {duplicate:true,record:idx.records[code]};
+    const file="fetchjav/filenext-mode/records/"+record.source.toLowerCase()+"-"+code+".json";
+    await this.writeJson(file,record,"FetchJAV: save FileNext mode upload "+code);
+    idx.records={...(idx.records||{}),[code]:{path:file,source:record.source,canonical_url:record.canonical_url,filenext_share_url:record.filenext_share_url,uploaded_at:record.uploaded_at}};
+    idx.updated_at=new Date().toISOString();
+    await this.writeJson(path,idx,"FetchJAV: update FileNext mode index");
+    return {duplicate:false,record};
+  }
+}
+function modeWorkers(v,fallback){const n=Number.parseInt(v,10);return Number.isFinite(n)?Math.max(1,Math.min(5,n)):fallback;}
