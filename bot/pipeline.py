@@ -527,13 +527,24 @@ class FetchPipeline:
                         card = (
                             "☁️ <b>FETCHJAV · FILENEXT VIDEO</b>\n"
                             "━━━━━━━━━━━━━━━━━━━━\n"
-                            f"🎬 {safe_title[:800]}\n"
+                            f"🎬 {safe_title[:600]}\n"
                             f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
                             f"🔗 {html.escape(share_url)}"
                         )
-                        sent_card = await self.bot.send_message(
-                            int(card_chat), card, disable_web_page_preview=False
-                        )
+                        from aiogram.types import FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton
+                        card_markup = InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(text="▶️ Watch on FileNext", url=share_url)
+                        ]])
+                        if thumbnail and Path(thumbnail).is_file():
+                            sent_card = await self.bot.send_photo(
+                                int(card_chat), FSInputFile(thumbnail), caption=card,
+                                parse_mode="HTML", reply_markup=card_markup
+                            )
+                        else:
+                            sent_card = await self.bot.send_message(
+                                int(card_chat), card, disable_web_page_preview=False,
+                                reply_markup=card_markup
+                            )
                         result["filenext_card_message_id"] = sent_card.message_id
                     except Exception as exc:
                         log.exception("FileNext delivery failed for %s", code)
