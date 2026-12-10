@@ -152,10 +152,10 @@ export class FileNextClient {
         .map(part => [Number(part.part_number), part.url]));
       // Stream each part from disk instead of allocating a part-sized Buffer.
       // Memory use stays near chunkWorkers × STREAM_HIGH_WATER_MARK.
-      const configuredWorkers = Number(process.env.FILENEXT_CHUNK_WORKERS || 2);
+      const configuredWorkers = Number(process.env.FILENEXT_CHUNK_WORKERS || 4);
       const chunkWorkers = Number.isFinite(configuredWorkers)
-        ? Math.max(1, Math.min(4, Math.floor(configuredWorkers)))
-        : 2;
+        ? Math.max(1, Math.min(8, Math.floor(configuredWorkers)))
+        : 4;
       let nextPart = 1;
       let urlFetchQueue = Promise.resolve();
       let workerError = null;
