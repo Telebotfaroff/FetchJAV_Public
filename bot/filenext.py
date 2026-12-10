@@ -22,6 +22,13 @@ class FileNextClient:
         self.timeout = aiohttp.ClientTimeout(total=float(os.getenv("FILENEXT_TIMEOUT_SECONDS", "900")))
         self.chunk_workers = max(1, min(8, int(chunk_workers or os.getenv("FILENEXT_CHUNK_WORKERS", "4"))))
 
+    def set_keys(self, raw_keys: str) -> None:
+        self.keys = list(dict.fromkeys(
+            value.strip()
+            for value in str(raw_keys or "").replace(";", ",").replace("\n", ",").split(",")
+            if value.strip()
+        ))
+
     @property
     def configured(self) -> bool:
         return bool(self.keys)
