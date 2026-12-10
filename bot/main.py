@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse, quote
 
 from aiogram import Bot, Dispatcher
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command
@@ -37,6 +38,17 @@ def is_allowed_user(user_id: int | None, settings: Settings) -> bool:
 
 def is_allowed(message: Message, settings: Settings) -> bool:
     return is_allowed_user(message.from_user.id if message.from_user else None, settings)
+
+
+async def safe_edit_text(message: Message, text: str, **kwargs) -> None:
+    """Edit a status message without letting Telegram's no-op response mask the real error."""
+    try:
+        await message.edit_text(text, **kwargs)
+    except TelegramBadRequest as exc:
+        if "message is not modified" in str(exc).lower():
+            log.debug("Skipped unchanged Telegram status edit (message_id=%s)", message.message_id)
+            return
+        raise
 
 
 def supported_video_url(raw: str) -> bool:
@@ -104,7 +116,7 @@ async def main() -> None:
                 )
             except Exception as exc:
                 log.exception("Background fetch job failed: %s", url)
-                await status_message.edit_text("❌ <b>FetchJAV failed</b>\n<code>" + html.escape(str(exc)[:500]) + "</code>")
+                await safe_edit_text(status_message, "❌ <b>FetchJAV failed</b>\n<code>" + html.escape(str(exc)[:500]) + "</code>")
 
         asyncio.create_task(run_job())
 
@@ -336,7 +348,7 @@ async def main() -> None:
                     await pipeline.fetch_and_deliver(url=video_url, chat_id=chat, status_message=status)
                 except Exception as exc:
                     log.exception("Queued listing download failed: %s", video_url)
-                    await status_message.edit_text("❌ <b>Queued download failed</b>\n<code>" + html.escape(str(exc)[:400]) + "</code>")
+                    await safe_edit_text(status_message, "❌ <b>Queued download failed</b>\n<code>" + html.escape(str(exc)[:400]) + "</code>")
             asyncio.create_task(run_entry())
             queued += 1
         batch["selected"].clear()
@@ -363,7 +375,7 @@ async def main() -> None:
             await status.delete()
             await open_listing(message, query, result.get("videos", []))
         except Exception as exc:
-            await status.edit_text("❌ Search failed: " + html.escape(str(exc)[:400]))
+            await safe_edit_text(status, "❌ Search failed: " + html.escape(str(exc)[:400]))
 
     @dp.message(Command("browse"))
     async def browse_command(message: Message) -> None:
@@ -389,7 +401,7 @@ async def main() -> None:
             await status.delete()
             await open_listing(message, url, result.get("videos", []))
         except Exception as exc:
-            await status.edit_text("❌ Listing scan failed: " + html.escape(str(exc)[:400]))
+            await safe_edit_text(status, "❌ Listing scan failed: " + html.escape(str(exc)[:400]))
 
     @dp.callback_query()
     async def listing_callbacks(query: CallbackQuery) -> None:
@@ -504,7 +516,7 @@ async def main() -> None:
                     await pipeline.fetch_and_deliver(url=url, chat_id=batch["chat_id"], status_message=status)
                 except Exception as exc:
                     log.exception("Selected video failed: %s", url)
-                    await status.edit_text("❌ <b>Selected download failed</b>\n<code>" + html.escape(str(exc)[:400]) + "</code>")
+                    await safe_edit_text(status, "❌ <b>Selected download failed</b>\n<code>" + html.escape(str(exc)[:400]) + "</code>")
             asyncio.create_task(run_single())
             return
         indices = sorted(batch["selected"]) if action == "s" else list(range(len(batch["entries"])))
