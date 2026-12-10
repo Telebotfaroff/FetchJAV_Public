@@ -6,12 +6,13 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { runFetchJav } from "./services/fetchjav.js";
 import { WzgramUploader } from "./services/wzgram.js";
-import { GitHubStore, identifyVideo } from "./services/github-store.js";
+import { GitHubStore, FileNextModeStore, identifyVideo } from "./services/github-store.js";
 import { applyPrivateConfig } from "./services/config.js";
 import { splitForTelegram, TELEGRAM_SAFE_PART_BYTES } from "./services/splitter.js";
 import { FileNextClient } from "./services/filenext.js";
 
 const store = new GitHubStore();
+const fileNextModeStore = new FileNextModeStore();
 const privateConfig = await store.loadConfig();
 applyPrivateConfig(privateConfig);
 
@@ -40,11 +41,18 @@ let fileNextChat = savedWorkerSettings.filenext_chat ?? "off";
 const downloadQueue = new PQueue({ concurrency: downloadConcurrency });
 const assemblyQueue = new PQueue({ concurrency: assemblyConcurrency });
 const uploadQueue = new PQueue({ concurrency: uploadConcurrency });
+const fnSettings = await fileNextModeStore.loadSettings();
+const fileNextModeDownloadQueue = new PQueue({ concurrency: fnSettings.download_workers });
+const fileNextModeAssemblyQueue = new PQueue({ concurrency: fnSettings.assembly_workers });
+const fileNextModeUploadQueue = new PQueue({ concurrency: fnSettings.upload_workers });
+let fileNextModeSegmentWorkers = fnSettings.segment_workers, fileNextModeQuality = fnSettings.default_quality;
+const fileNextModeActiveCodes = new Set();
 const allowedUsers = new Set((process.env.ALLOWED_USERS || "").split(",").map(x => x.trim()).filter(Boolean));
 const sessions = new Map();
 const listingBatches = new Map();
 const pendingListingCounts = new Map();
 const pendingMissavSearches = new Set();
+const pendingFileNextMode = new Set();
 const pendingDumpChannels = new Set();
 const pendingFileNextChats = new Set();
 const pendingFileNextKeys = new Set();
@@ -274,11 +282,12 @@ async function queueListingEntries(ctx, batchId, requestedEntries) {
     return ctx.reply("This listing selection expired. Send the listing URL again.");
   const selected = requestedEntries.filter(entry => sessions.has(entry.id));
   if (!selected.length) return ctx.reply("No unprocessed videos remain in this selection.");
-  const dashboard = await ctx.reply("🚀 <b>FETCHJAV · BULK CONTROL</b>\n\nStarting " + selected.length +
+  const mode = batch.mode || "main";
+  const dashboard = await ctx.reply("🚀 <b>" + (mode === "filenext" ? "FILENEXT MODE" : "FETCHJAV") + " · BULK CONTROL</b>\n\nStarting " + selected.length +
     " selected videos…", { parse_mode: "HTML" });
   const bulkState = {
     chatId: ctx.chat.id, messageId: dashboard.message_id, api: ctx.api,
-    jobs: new Map(), lastEditAt: 0, editing: false, timer: null, closed: false
+    jobs: new Map(), lastEditAt: 0, editing: false, timer: null, closed: false, mode
   };
   for (const entry of selected) {
     bulkState.jobs.set(entry.id, { title: entry.title, stage: "queued", status: "Queued" });
@@ -288,7 +297,7 @@ async function queueListingEntries(ctx, batchId, requestedEntries) {
   // for one entry must never prevent later entries from entering the pipeline.
   await Promise.allSettled(selected.map(async entry => {
     try {
-      await downloadAndDeliver(ctx, entry.id, { acknowledge: false, bulkState });
+      await downloadAndDeliver(ctx, entry.id, { acknowledge: false, bulkState, quality: mode === "filenext" ? fileNextModeQuality : defaultQuality });
     } catch (error) {
       const job = bulkState.jobs.get(entry.id);
       if (job) {
@@ -342,7 +351,7 @@ async function refreshListingBatch(batchId, batch, force = false) {
     batch.refreshing = false;
   }
 }
-async function inspectListing(ctx, url, search = null) {
+async function inspectListing(ctx, url, search = null, mode = "main") {
   const status = await ctx.reply(
     search
       ? "🔎 <b>MISSAV · SEARCHING</b>\n\nSearching <b>" + escapeHtml(search.query) + "</b>. Fetching the first 2 pages; remaining pages will scan in the background…"
@@ -376,7 +385,7 @@ async function inspectListing(ctx, url, search = null) {
     batch = {
       chatId: ctx.chat.id, userId: ctx.from.id, entries: [],
       selectedIds: new Set(), pagesScanned: pagesProcessed, duplicates: 0,
-      url, messageId: status.message_id, api: ctx.api, scanDone: false,
+      url, messageId: status.message_id, api: ctx.api, scanDone: false, mode,
       searchQuery: search?.query || "", searchType: search?.type || "",
       currentPage: 0, lastEditAt: 0, refreshing: false, refreshTimer: null
     };
@@ -391,14 +400,14 @@ async function inspectListing(ctx, url, search = null) {
       if (!videoUrl || seenVideoUrls.has(videoUrl)) continue;
       seenVideoUrls.add(videoUrl);
       const identity = identifyVideo(videoUrl);
-      if (identity.code && activeCodes.has(identity.code)) {
+      if (identity.code && (mode === "filenext" ? fileNextModeActiveCodes : activeCodes).has(identity.code)) {
         if (batch) batch.duplicates++;
         else pendingDuplicates++;
         continue;
       }
       let previous = null;
       try {
-        previous = await store.isUploaded(identity.code, videoUrl);
+        previous = await (mode === "filenext" ? fileNextModeStore : store).isUploaded(identity.code, videoUrl);
       } catch (error) {
         console.error("[FetchJAV] Listing duplicate check failed:", error.message);
       }
@@ -413,7 +422,7 @@ async function inspectListing(ctx, url, search = null) {
       sessions.set(id, {
         chatId: ctx.chat.id, userId: ctx.from.id, url: videoUrl,
         result: { title, thumbnail: video.thumbnail || "", site: "MissAV" },
-        identity
+        identity, mode
       });
       const entry = { id, title, code: identity.code || "Video" };
       if (batch) batch.entries.push(entry);
@@ -506,22 +515,22 @@ async function inspectListing(ctx, url, search = null) {
 
   await initialReady;
 }
-async function startMissavSearch(ctx, rawQuery) {
+async function startMissavSearch(ctx, rawQuery, mode = "main") {
   const query = String(rawQuery || "").trim().toUpperCase();
   if (!/^[A-Z]{2,12}(?:-\d{2,10})?$/.test(query)) {
     return ctx.reply("❌ Invalid search format. Use a prefix like <code>ABF</code> or a video code like <code>ABF-389</code>.", { parse_mode: "HTML" });
   }
   const type = query.includes("-") ? "video-code" : "prefix";
   const url = "https://missav.ai/search/" + encodeURIComponent(query);
-  return inspectListing(ctx, url, { query, type });
+  return inspectListing(ctx, url, { query, type }, mode);
 }
-async function inspectUrl(ctx, url) {
-  if (isMissAVListing(url)) return inspectListing(ctx, url);
+async function inspectUrl(ctx, url, mode = "main") {
+  if (isMissAVListing(url)) return inspectListing(ctx, url, null, mode);
   const status = await ctx.reply("🔎 <b>FETCHJAV · CHECKING LINK</b>\n\nResolving the video page…", { parse_mode: "HTML" });
   try {
     const result = await runFetchJav("inspect", url, storage).promise;
     const identity = identifyVideo(url);
-    const previous = await store.isUploaded(identity.code, url);
+    const previous = await (mode === "filenext" ? fileNextModeStore : store).isUploaded(identity.code, url);
     if (previous) {
       await safeEdit(ctx, status.message_id,
         "♻️ <b>ALREADY UPLOADED</b>\n\n" +
@@ -532,8 +541,8 @@ async function inspectUrl(ctx, url) {
       return;
     }
     const id = randomUUID();
-    sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url, result, identity });
-    const selectedQuality = defaultQualityLabel(defaultQuality);
+    sessions.set(id, { chatId: ctx.chat.id, userId: ctx.from.id, url, result, identity, mode });
+    const selectedQuality = defaultQualityLabel(mode === "filenext" ? fileNextModeQuality : defaultQuality);
     const identityCode = identity.code || "Video";
     const captionWithQuality = "🎬 <b>" + escapeHtml(result.title) + "</b>\n" +
       "━━━━━━━━━━━━━━━━━━━━\n" +
@@ -560,7 +569,7 @@ async function inspectUrl(ctx, url) {
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }
 }
-async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null, bulkState = null, quality = defaultQuality } = {}) {
+async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState = null, bulkState = null, quality = null } = {}) {
   // Acknowledge Telegram's callback immediately. GitHub duplicate checks can
   // take several seconds; delaying this acknowledgement makes the button look dead.
   if (acknowledge) await ctx.answerCallbackQuery({ text: "Checking upload history…" });
@@ -568,8 +577,15 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
   if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id) {
     return ctx.reply("This download card expired. Send the video URL again.");
   }
+  const filenextMode = session.mode === "filenext" || bulkState?.mode === "filenext";
+  const jobStore = filenextMode ? fileNextModeStore : store;
+  const jobDownloadQueue = filenextMode ? fileNextModeDownloadQueue : downloadQueue;
+  const jobAssemblyQueue = filenextMode ? fileNextModeAssemblyQueue : assemblyQueue;
+  const jobUploadQueue = filenextMode ? fileNextModeUploadQueue : uploadQueue;
+  const jobActiveCodes = filenextMode ? fileNextModeActiveCodes : activeCodes;
+  quality = quality || (filenextMode ? fileNextModeQuality : defaultQuality);
   const identity = session.identity || identifyVideo(session.url);
-  if (identity.code && activeCodes.has(identity.code)) {
+  if (identity.code && jobActiveCodes.has(identity.code)) {
     if (bulkState) {
       const job = bulkState.jobs.get(taskId);
       if (job) { job.stage = "skipped"; job.status = "Already processing"; }
@@ -578,7 +594,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     }
     return ctx.reply("This video is already being processed.");
   }
-  const previous = await store.isUploaded(identity.code, session.url);
+  const previous = await jobStore.isUploaded(identity.code, session.url);
   if (previous) {
     sessions.delete(taskId);
     if (bulkState) {
@@ -590,7 +606,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     return ctx.reply("♻️ This video is already in your upload history.");
   }
   sessions.delete(taskId);
-  if (identity.code) activeCodes.add(identity.code);
+  if (identity.code) jobActiveCodes.add(identity.code);
   const autoJob = autoState ? { title: session.result.title || identity.code || "Video", status: "🟡 <b>QUEUED</b> · " + escapeHtml(identity.code || "Video") } : null;
   if (autoState) { autoState.jobs.set(taskId, autoJob); await refreshAutoDashboard(autoState); }
   const bulkJob = bulkState?.jobs.get(taskId);
@@ -617,19 +633,19 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
   // Bound every stage's waiting room so bulk jobs cannot fill Colab storage
   // with completed segments or assembled files waiting for the next worker.
   while (!state.cancelled && (
-    downloadQueue.size + downloadQueue.pending >= downloadQueue.concurrency * 2 ||
-    assemblyQueue.size + assemblyQueue.pending >= assemblyQueue.concurrency * 2 ||
-    uploadQueue.size + uploadQueue.pending >= uploadQueue.concurrency * 2
+    jobDownloadQueue.size + jobDownloadQueue.pending >= jobDownloadQueue.concurrency * 2 ||
+    jobAssemblyQueue.size + jobAssemblyQueue.pending >= jobAssemblyQueue.concurrency * 2 ||
+    jobUploadQueue.size + jobUploadQueue.pending >= jobUploadQueue.concurrency * 2
   )) await sleep(1000);
   if (state.cancelled) {
     activeDownloads.delete(taskId);
-    if (identity.code) activeCodes.delete(identity.code);
+    if (identity.code) jobActiveCodes.delete(identity.code);
     await updateStatus("🛑 <b>FETCHJAV · CANCELLED</b>\n\nJob cancelled before entering the download queue.");
     return;
   }
 
   state.stage = "download";
-  downloadQueue.add(async () => {
+  jobDownloadQueue.add(async () => {
     if (state.cancelled) throw new Error("Cancelled before download started");
     await updateStatus(
       "🔎 <b>FETCHJAV · PREPARING DOWNLOAD</b>\n\nResolving stream and preparing segments…");
@@ -705,7 +721,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     await updateStatus(
       "🧩 <b>FETCHJAV · WAITING FOR ASSEMBLY</b>\n\n📄 " + escapeHtml(session.result.title || "Video") +
       "\n📦 Segments downloaded successfully.\n\n⏳ Waiting for an assembly worker…");
-    const file = await assemblyQueue.add(async () => {
+    const file = await jobAssemblyQueue.add(async () => {
       if (state.cancelled) throw new Error("Cancelled before assembly started");
       await updateStatus(
         "🧩 <b>FETCHJAV · ASSEMBLING MP4</b>\n\n📄 " + escapeHtml(session.result.title || "Video") +
@@ -742,11 +758,11 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
       "⬇️ Download: <code>" + formatDuration(file.downloadSeconds || 0) + "</code> · " +
       "🧩 Assembly: <code>" + formatDuration(file.assemblySeconds || 0) + "</code>\n" +
       "━━━━━━━━━━━━━━━━━━━━\n⏳ Waiting for an upload worker…");
-    console.log("[FetchJAV] Upload queued. Active: " + uploadQueue.pending + ", waiting: " + uploadQueue.size);
-    await uploadQueue.add(async () => {
+    console.log("[FetchJAV] Upload queued. Active: " + jobUploadQueue.pending + ", waiting: " + jobUploadQueue.size);
+    await jobUploadQueue.add(async () => {
       console.log("[FetchJAV] Upload worker picked up: " + file.path);
-      const doTelegram = uploadDestination === "telegram" || uploadDestination === "both";
-      const doFileNext = uploadDestination === "filenext" || uploadDestination === "both";
+      const doTelegram = !filenextMode && (uploadDestination === "telegram" || uploadDestination === "both");
+      const doFileNext = filenextMode || uploadDestination === "filenext" || uploadDestination === "both";
       if (doFileNext && !fileNext.isConfigured)
         throw new Error("FileNext is selected but no API key is configured in the private database.");
       const telegramDestination = dumpChannel && dumpChannel !== "off" ? dumpChannel : String(ctx.chat.id);
@@ -919,7 +935,8 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           filenext_chat_id: doFileNext ? String(linkDestination) : null,
           uploaded_at: new Date().toISOString()
         };
-        await store.saveUpload(historyRecord);
+        if (filenextMode) { historyRecord.upload_destination = "filenext-mode"; historyRecord.telegram_chat_id = null; historyRecord.telegram_message_id = null; historyRecord.telegram_message_ids = []; historyRecord.filenext_share_url = fileNextResults[0]?.share_url || null; }
+        await jobStore.saveUpload(historyRecord);
         if (split.cleanupDir) await rm(split.cleanupDir, { recursive: true, force: true }).catch(() => {});
         await unlink(file.path).catch(() => {});
         if (file.thumbnail) await unlink(file.thumbnail).catch(() => {});
@@ -969,7 +986,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
       escapeHtml(String(error.message).slice(0, 700)) + "</code>");
   }).finally(() => {
     activeDownloads.delete(taskId);
-    if (identity.code) activeCodes.delete(identity.code);
+    if (identity.code) jobActiveCodes.delete(identity.code);
   });
 }
 
@@ -982,6 +999,7 @@ function mainMenuText() {
 }
 function mainMenuKeyboard() {
   return new InlineKeyboard()
+    .text("☁️ FileNext Mode", "filenextmode:open").row()
     .text("🔎 Search MissAV", "searchprompt").row()
     .text("📊 Live status", "panel:status")
     .text("⚙️ Settings", "settings:home").row()
@@ -1025,7 +1043,7 @@ bot.command("help", async ctx => {
     { parse_mode: "HTML" }
   );
 });
-function qualitySettingsText() {
+function fileNextModeText(){return "☁️ <b>FILENEXT MODE</b>\n━━━━━━━━━━━━━━━━━━━━\n⬇️ Downloads "+fileNextModeDownloadQueue.pending+"/"+fileNextModeDownloadQueue.concurrency+" · ⬆️ Uploads "+fileNextModeUploadQueue.pending+"/"+fileNextModeUploadQueue.concurrency+"\n\nSeparate upload history and duplicate tracking. Send video URLs or MissAV listing URLs for bulk selection.";}\nfunction fileNextModeSettingsText(){return "☁️ <b>FILENEXT MODE WORKERS</b>\n━━━━━━━━━━━━━━━━━━━━\n⬇️ Download: <b>"+fileNextModeDownloadQueue.concurrency+"/5</b>\n⬆️ Upload: <b>"+fileNextModeUploadQueue.concurrency+"/5</b>\n🧩 Assembly: <b>"+fileNextModeAssemblyQueue.concurrency+"/5</b>\n🧵 Segments/video: <b>"+fileNextModeSegmentWorkers+"/16</b>\n🎞 Quality: <b>"+escapeHtml(defaultQualityLabel(fileNextModeQuality))+"</b>";}\nfunction fileNextModeSettingsKeyboard(){return new InlineKeyboard().text("⬇️ Download −","fnworkers:download:"+Math.max(1,fileNextModeDownloadQueue.concurrency-1)).text("＋","fnworkers:download:"+Math.min(5,fileNextModeDownloadQueue.concurrency+1)).row().text("⬆️ Upload −","fnworkers:upload:"+Math.max(1,fileNextModeUploadQueue.concurrency-1)).text("＋","fnworkers:upload:"+Math.min(5,fileNextModeUploadQueue.concurrency+1)).row().text("‹ Settings","settings:home");}\nfunction qualitySettingsText() {
   return "🎞 <b>DEFAULT VIDEO QUALITY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "Current default  ·  <b>" + escapeHtml(defaultQualityLabel(defaultQuality)) + "</b>\n\n" +
     "<i>New downloads, including bulk and Auto mode, use this quality automatically. You can change it any time.</i>";
@@ -1063,7 +1081,8 @@ function settingsHomeKeyboard() {
     .text("⚡ Performance", "settings:workers")
     .text("📤 Delivery", "settings:delivery").row()
     .text("🎞 Quality", "settings:quality")
-    .text("☁️ FileNext", "settings:filenext").row()
+    .text("☁️ FileNext", "settings:filenext")
+    .text("☁️ Mode", "settings:filenextmode").row()
     .text("📊 Live status", "panel:status")
     .text("⌂ Main menu", "panel:home");
 }
@@ -1117,11 +1136,12 @@ function fileNextSettingsKeyboard() {
     .text("💬 Set link-card chat", "filenextchat:set").row()
     .text("‹ Settings", "settings:home").text("⌂ Main", "panel:home");
 }
-bot.callbackQuery(/^settings:(home|workers|delivery|filenext|quality)$/, async ctx => {
+bot.callbackQuery(/^settings:(home|workers|delivery|filenext|filenextmode|quality)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const page = ctx.callbackQuery.data.split(":")[1];
   const views = {
     home: [settingsHomeText, settingsHomeKeyboard],
+    filenextmode: [fileNextModeSettingsText, fileNextModeSettingsKeyboard],
     workers: [workerSettingsText, workerSettingsKeyboard],
     delivery: [deliverySettingsText, deliverySettingsKeyboard],
     filenext: [fileNextSettingsText, fileNextSettingsKeyboard],
@@ -1210,6 +1230,10 @@ bot.callbackQuery("filenextchat:set", async ctx => {
   await ctx.answerCallbackQuery();
   await ctx.reply("💬 Send the Telegram chat ID for FileNext link cards, or send <code>off</code> to use the chat where you requested the download. For a channel, the bot must be an administrator with posting permission.", { parse_mode: "HTML" });
 });
+bot.callbackQuery("filenextmode:open",async ctx=>{if(!allowed(ctx))return ctx.answerCallbackQuery({text:"Access denied."});await ctx.answerCallbackQuery();await ctx.reply(fileNextModeText(),{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("▶️ Start","filenextmode:start").text("⚙️ Settings","settings:filenextmode")});});
+bot.callbackQuery("filenextmode:start",async ctx=>{if(!allowed(ctx))return ctx.answerCallbackQuery({text:"Access denied."});pendingFileNextMode.add(String(ctx.from.id));await ctx.answerCallbackQuery();await ctx.reply("☁️ <b>FileNext Mode</b>\nSend a video URL or MissAV listing URL. Listing results support bulk selection.",{parse_mode:"HTML"});});
+bot.callbackQuery(/^fnworkers:(download|upload):(\d+)$/,async ctx=>{if(!allowed(ctx))return ctx.answerCallbackQuery({text:"Access denied."});const [,type,raw]=ctx.callbackQuery.data.match(/^fnworkers:(download|upload):(\d+)$/);const v=Number(raw);if(!Number.isInteger(v)||v<1||v>5)return ctx.answerCallbackQuery({text:"Choose 1–5.",show_alert:true});const q=type==="download"?fileNextModeDownloadQueue:fileNextModeUploadQueue,old=q.concurrency;q.concurrency=v;await ctx.answerCallbackQuery({text:"Saving…"});try{await fileNextModeStore.saveSettings({download_workers:fileNextModeDownloadQueue.concurrency,assembly_workers:fileNextModeAssemblyQueue.concurrency,upload_workers:fileNextModeUploadQueue.concurrency,segment_workers:fileNextModeSegmentWorkers,default_quality:fileNextModeQuality});await safeEdit(ctx,ctx.callbackQuery.message.message_id,fileNextModeSettingsText(),{reply_markup:fileNextModeSettingsKeyboard()});}catch(e){q.concurrency=old;await ctx.reply("Save failed: "+String(e.message).slice(0,250));}});
+bot.command("fn",async ctx=>{if(!allowed(ctx))return ctx.reply("Access denied.");const url=String(ctx.match||"").trim();if(!url){pendingFileNextMode.add(String(ctx.from.id));return ctx.reply("Send a video URL or MissAV listing URL for FileNext Mode.");}return inspectUrl(ctx,url,"filenext");});
 bot.command("settings", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(settingsHomeText(), { parse_mode: "HTML", reply_markup: settingsHomeKeyboard() });
@@ -1478,6 +1502,7 @@ bot.callbackQuery(/^workers:(download|assembly|upload|segments):(\d+)$/, async c
   }
 });
 bot.command("cancel", async ctx => {
+  pendingFileNextMode.delete(String(ctx.from.id));
   pendingFileNextKeys.delete(String(ctx.from.id));
   pendingFileNextChats.delete(String(ctx.from.id));
   pendingDumpChannels.delete(String(ctx.from.id));
@@ -1594,6 +1619,7 @@ bot.callbackQuery(/^download:/, async ctx => {
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
+  if(pendingFileNextMode.has(String(ctx.from.id))){pendingFileNextMode.delete(String(ctx.from.id));return inspectUrl(ctx,ctx.message.text.trim(),"filenext");}
   if (pendingMissavSearches.has(String(ctx.from.id))) {
     pendingMissavSearches.delete(String(ctx.from.id));
     return startMissavSearch(ctx, ctx.message.text);
@@ -1702,6 +1728,7 @@ const me = await bot.api.getMe();
 await bot.api.setMyCommands([
   { command: "start", description: "Open FetchJAV" },
   { command: "search", description: "Search MissAV by video code or prefix" },
+  { command: "fn", description: "Start separate FileNext mode" },
   { command: "help", description: "Show help" },
   { command: "status", description: "Queue status" },
   { command: "settings", description: "Configure workers and dump channel" },
