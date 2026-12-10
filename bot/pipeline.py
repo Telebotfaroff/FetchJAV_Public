@@ -610,7 +610,7 @@ class FetchPipeline:
                             metadata=assembled, result=result, destination=destination,
                         )
                         card = (
-                            "☁️ <b>FETCHJAV · FILENEXT VIDEO</b>\n"
+                            '☁️ <b><a href="https://t.me/lokidevx">DEVX</a> · FILENEXT VIDEO</b>\n'
                             "━━━━━━━━━━━━━━━━━━━━\n"
                             f"🎬 {safe_title[:600]}\n"
                             f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
