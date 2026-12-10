@@ -185,9 +185,13 @@ class GitHubStore:
                             suffix = hashlib.sha256(canonical.encode()).hexdigest()[:10].upper()
                             index_key = f"{source.upper()}-{safe_code}-{suffix}"
                     telegram_ids = list(record.get("telegram_message_ids") or [])
+                    incoming_ids = result.get("telegram_message_ids") or []
                     message_id = result.get("telegram_message_id")
-                    if message_id and message_id not in telegram_ids:
-                        telegram_ids.append(message_id)
+                    if message_id:
+                        incoming_ids = [*incoming_ids, message_id]
+                    for item_id in incoming_ids:
+                        if item_id and item_id not in telegram_ids:
+                            telegram_ids.append(item_id)
                     filenext_urls = list(record.get("filenext_share_urls") or [])
                     if result.get("filenext_url") and result["filenext_url"] not in filenext_urls:
                         filenext_urls.append(result["filenext_url"])
