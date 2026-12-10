@@ -28,11 +28,11 @@ const VALID_DEFAULT_QUALITIES = new Set(["highest", "1080", "720", "480", "360"]
 let defaultQuality = VALID_DEFAULT_QUALITIES.has(String(savedWorkerSettings.default_quality || "highest"))
   ? String(savedWorkerSettings.default_quality || "highest") : "highest";
 const defaultQualityLabel = value => value === "highest" ? "Best available" : value + "p";
-const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 2, 1);
-const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 2, 1);
-const assemblyConcurrency = clamp(savedWorkerSettings.assembly_workers, 1, 1, 1);
-let segmentWorkers = clamp(savedWorkerSettings.segment_workers ?? process.env.MAX_WORKERS_PER_VIDEO, 1, 8, 3);
-let fileNextChunkWorkers = clamp(savedWorkerSettings.filenext_chunk_workers ?? process.env.FILENEXT_CHUNK_WORKERS, 1, 4, 2);
+const downloadConcurrency = clamp(savedWorkerSettings.download_workers ?? process.env.DOWNLOAD_WORKERS, 1, 3, 3);
+const uploadConcurrency = clamp(savedWorkerSettings.upload_workers ?? process.env.UPLOAD_WORKERS, 1, 3, 3);
+const assemblyConcurrency = clamp(savedWorkerSettings.assembly_workers, 1, 2, 1);
+let segmentWorkers = clamp(savedWorkerSettings.segment_workers ?? process.env.MAX_WORKERS_PER_VIDEO, 1, 16, 12);
+let fileNextChunkWorkers = clamp(savedWorkerSettings.filenext_chunk_workers ?? process.env.FILENEXT_CHUNK_WORKERS, 1, 8, 4);
 process.env.FILENEXT_CHUNK_WORKERS = String(fileNextChunkWorkers);
 let dumpChannel = savedWorkerSettings.dump_channel ?? process.env.UPLOAD_CHAT_ID ?? "";
 let uploadDestination = savedWorkerSettings.upload_destination ?? "telegram";
@@ -1029,10 +1029,10 @@ function settingsHomeText() {
     "📡 <b>DELIVERY</b>  · " + destination + "\n" +
     "🎞 <b>QUALITY</b>  · " + escapeHtml(defaultQualityLabel(defaultQuality)) + "\n" +
     "⚡ <b>PIPELINE</b>\n" +
-    "  ⬇️ Download  <b>" + downloadQueue.concurrency + "/2</b>\n" +
-    "  🧩 Assembly  <b>" + assemblyQueue.concurrency + "/1</b>\n" +
-    "  ⬆️ Upload  <b>" + uploadQueue.concurrency + "/2</b>\n" +
-    "  🧵 Segments/video  <b>" + segmentWorkers + "/8</b>\n\n" +
+    "  ⬇️ Download  <b>" + downloadQueue.concurrency + "/3</b>\n" +
+    "  🧩 Assembly  <b>" + assemblyQueue.concurrency + "/2</b>\n" +
+    "  ⬆️ Upload  <b>" + uploadQueue.concurrency + "/3</b>\n" +
+    "  🧵 Segments/video  <b>" + segmentWorkers + "/16</b>\n\n" +
     "Choose a panel to configure. Changes are saved to your private database.";
 }
 function settingsHomeKeyboard() {
@@ -1046,22 +1046,22 @@ function settingsHomeKeyboard() {
 }
 function workerSettingsText() {
   return "⚡ <b>PERFORMANCE & WORKERS</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-    "⬇️ <b>Download pool</b>  · " + downloadQueue.concurrency + " / 2\n" +
-    "🧩 <b>Assembly pool</b>  · " + assemblyQueue.concurrency + " / 1\n" +
-    "⬆️ <b>Upload pool</b>  · " + uploadQueue.concurrency + " / 2\n" +
-    "🧵 <b>Segments per video</b>  · " + segmentWorkers + " / 8\n\n" +
+    "⬇️ <b>Download pool</b>  · " + downloadQueue.concurrency + " / 3\n" +
+    "🧩 <b>Assembly pool</b>  · " + assemblyQueue.concurrency + " / 2\n" +
+    "⬆️ <b>Upload pool</b>  · " + uploadQueue.concurrency + " / 3\n" +
+    "🧵 <b>Segments per video</b>  · " + segmentWorkers + " / 16\n\n" +
     "<i>Adjust each pipeline stage independently. More workers increase parallelism and resource usage.</i>";
 }
 function workerSettingsKeyboard() {
   return new InlineKeyboard()
     .text("⬇️ Download −", "workers:download:" + Math.max(1, downloadQueue.concurrency - 1))
-    .text("＋", "workers:download:" + Math.min(2, downloadQueue.concurrency + 1)).row()
+    .text("＋", "workers:download:" + Math.min(3, downloadQueue.concurrency + 1)).row()
     .text("🧩 Assembly −", "workers:assembly:" + Math.max(1, assemblyQueue.concurrency - 1))
-    .text("＋", "workers:assembly:" + Math.min(1, assemblyQueue.concurrency + 1)).row()
+    .text("＋", "workers:assembly:" + Math.min(2, assemblyQueue.concurrency + 1)).row()
     .text("⬆️ Upload −", "workers:upload:" + Math.max(1, uploadQueue.concurrency - 1))
-    .text("＋", "workers:upload:" + Math.min(2, uploadQueue.concurrency + 1)).row()
+    .text("＋", "workers:upload:" + Math.min(3, uploadQueue.concurrency + 1)).row()
     .text("🧵 Segments −", "workers:segments:" + Math.max(1, segmentWorkers - 1))
-    .text("＋", "workers:segments:" + Math.min(8, segmentWorkers + 1)).row()
+    .text("＋", "workers:segments:" + Math.min(16, segmentWorkers + 1)).row()
     .text("‹ Settings", "settings:home").text("⌂ Main", "panel:home");
 }
 function deliverySettingsText() {
@@ -1082,7 +1082,7 @@ function deliverySettingsKeyboard() {
 function fileNextSettingsText() {
   return "☁️ <b>FILENEXT DELIVERY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "🔐 <b>API keys configured</b>  · " + fileNext.keyCount + "\n" +
-    "⚡ <b>Parallel chunk workers</b>  · " + fileNextChunkWorkers + " / 4\n" +
+    "⚡ <b>Parallel chunk workers</b>  · " + fileNextChunkWorkers + " / 8\n" +
     "💬 <b>Link-card destination</b>\n<code>" + escapeHtml(fileNextChat && fileNextChat !== "off" ? fileNextChat : "Requesting chat (fallback)") + "</code>\n\n" +
     "<i>Chunk workers control parallel FileNext transfer parts. A higher value is not always faster.</i>";
 }
@@ -1090,7 +1090,7 @@ function fileNextSettingsKeyboard() {
   return new InlineKeyboard()
     .text("🔑 Set API keys", "filenextkeys:set").row()
     .text("⚡ Chunk workers −", "filenextworkers:" + Math.max(1, fileNextChunkWorkers - 1))
-    .text("＋", "filenextworkers:" + Math.min(4, fileNextChunkWorkers + 1)).row()
+    .text("＋", "filenextworkers:" + Math.min(8, fileNextChunkWorkers + 1)).row()
     .text("💬 Set link-card chat", "filenextchat:set").row()
     .text("‹ Settings", "settings:home").text("⌂ Main", "panel:home");
 }
@@ -1111,8 +1111,8 @@ bot.callbackQuery(/^settings:(home|workers|delivery|filenext|quality)$/, async c
 bot.callbackQuery(/^filenextworkers:(\d+)$/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const value = Number(ctx.callbackQuery.data.split(":")[1]);
-  if (!Number.isInteger(value) || value < 1 || value > 4)
-    return ctx.answerCallbackQuery({ text: "Choose between 1 and 4 workers.", show_alert: true });
+  if (!Number.isInteger(value) || value < 1 || value > 8)
+    return ctx.answerCallbackQuery({ text: "Choose between 1 and 8 workers.", show_alert: true });
   const previous = fileNextChunkWorkers;
   fileNextChunkWorkers = value;
   process.env.FILENEXT_CHUNK_WORKERS = String(value);
@@ -1422,7 +1422,7 @@ bot.callbackQuery(/^workers:(download|assembly|upload|segments):(\d+)$/, async c
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const [, type, rawValue] = ctx.callbackQuery.data.match(/^workers:(download|assembly|upload|segments):(\d+)$/);
   const value = Number(rawValue);
-  const max = type === "segments" ? 8 : type === "assembly" ? 1 : 2;
+  const max = type === "segments" ? 16 : type === "assembly" ? 2 : 3;
   if (!Number.isInteger(value) || value < 1 || value > max)
     return ctx.answerCallbackQuery({ text: "Invalid worker count.", show_alert: true });
   await ctx.answerCallbackQuery({ text: "Saving worker settings…" });
@@ -1671,8 +1671,8 @@ console.log("[FetchJAV] Node.js " + process.version);
 console.log("[FetchJAV] Storage: " + storage);
 console.log("[FetchJAV] Private database: " + (process.env.GITHUB_DATA_REPO || "gitroff/Database") + " (" + (process.env.GITHUB_DATA_BRANCH || "main") + ")");
 
-console.log("[FetchJAV] Download workers: " + downloadQueue.concurrency + "/2 (low-memory default 1)");
-console.log("[FetchJAV] Upload workers: " + uploadQueue.concurrency + "/2 (low-memory default 1)");
+console.log("[FetchJAV] Download workers: " + downloadQueue.concurrency + "/3");
+console.log("[FetchJAV] Upload workers: " + uploadQueue.concurrency + "/3");
 // Start Telegram first. A slow or unavailable MTProto session must never
 // prevent the Bot API from answering /start, /help, and URL messages.
 const me = await bot.api.getMe();
