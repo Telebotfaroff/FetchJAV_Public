@@ -10,5 +10,5 @@ pycryptodome>=3.21
 cloudscraper>=1.2.71
 Pillow>=10
 curl_cffi>=0.7
-# Use the latest upstream WZGram revision; the older 3.1.6 build hook crashes in BotNext's isolated wheel build.
-git+https://github.com/rjriajul/wzgram.git@1ad0f39af5eba3ccaac11191271f609f72ca6fa0
+# Install the official prebuilt WZGram wheel to bypass its source-build hook.
+https://github.com/rjriajul/wzgram/releases/download/v3.1.7/wzgram-3.1.7-py3-none-any.whl
