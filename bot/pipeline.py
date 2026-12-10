@@ -35,24 +35,37 @@ async def _english_title(value: str) -> str:
     cached = _title_translation_cache.get(title)
     if cached:
         return cached
-    try:
-        timeout = aiohttp.ClientTimeout(total=8, connect=4)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(
-                "https://translate.googleapis.com/translate_a/single",
-                params={"client": "gtx", "sl": "auto", "tl": "en", "dt": "t", "q": title[:500]},
-            ) as response:
-                response.raise_for_status()
-                payload = await response.json(content_type=None)
-        translated = "".join(
-            str(segment[0]) for segment in (payload[0] or [])
-            if isinstance(segment, list) and segment and segment[0]
-        ).strip()
-        if translated:
-            _title_translation_cache[title] = translated
-            return translated
-    except Exception:
-        log.warning("Could not translate video title for progress messages", exc_info=True)
+    timeout = aiohttp.ClientTimeout(total=12, connect=5)
+    params = {"client": "gtx", "sl": "auto", "tl": "en", "dt": "t", "q": title[:500]}
+    last_error = None
+    for attempt in range(3):
+        try:
+            async with aiohttp.ClientSession(
+                timeout=timeout,
+                headers={"User-Agent": "Mozilla/5.0 FetchJAV/2.0"}
+            ) as session:
+                async with session.get(
+                    "https://translate.googleapis.com/translate_a/single",
+                    params=params,
+                ) as response:
+                    response.raise_for_status()
+                    payload = await response.json(content_type=None)
+            translated = "".join(
+                str(segment[0]) for segment in (payload[0] or [])
+                if isinstance(segment, list) and segment and segment[0]
+            ).strip()
+            if translated and not any(
+                "\\u3040" <= ch <= "\\u30ff" or "\\u3400" <= ch <= "\\u9fff"
+                for ch in translated
+            ):
+                _title_translation_cache[title] = translated
+                return translated
+            last_error = "Translation response was empty or still contained CJK characters"
+        except Exception as exc:
+            last_error = f"{type(exc).__name__}: {exc}"
+        if attempt < 2:
+            await asyncio.sleep(0.6 * (attempt + 1))
+    log.warning("English title translation unavailable after 3 attempts: %s", last_error)
     return title
 
 
