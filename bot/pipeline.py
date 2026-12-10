@@ -310,6 +310,8 @@ class FetchPipeline:
         job_id = f"{chat_id}:{asyncio.get_running_loop().time():.6f}"
         job_dir = self.storage / job_id.replace(":", "_")
         self._active[job_id] = {"url": url, "stage": "queued", "directory": str(job_dir), "chat_id": chat_id, "task": asyncio.current_task()}
+        video_path: Path | None = None
+        keep_job_dir = False
         try:
             job_dir.mkdir(parents=True, exist_ok=True)
             async with self.download_slots:
@@ -347,69 +349,90 @@ class FetchPipeline:
                 else:
                     dump_channel = configured_dump or os.getenv("UPLOAD_CHAT_ID") or chat_id
                     dump_channel = int(dump_channel)
+                delivery_errors: list[str] = []
+
+                # Each selected destination is attempted independently. A failure at one
+                # destination must not prevent delivery to the other destination.
                 if destination in ("telegram", "both"):
-                    self._active[job_id]["stage"] = "telegram_upload"
-                    await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading to Telegram…")
-                    telegram_parts = await self._prepare_telegram_parts(video_path, assembled, job_dir)
-                    total_parts = len(telegram_parts)
-                    message_ids: list[int] = []
-                    for part_number, part_path in enumerate(telegram_parts, start=1):
-                        part_caption = caption or title
-                        if total_parts > 1:
-                            part_caption = f"{part_caption}\n📦 Part {part_number}/{total_parts}"
-                        part_metadata = dict(assembled)
-                        if total_parts > 1:
-                            part_metadata["duration"] = max(
-                                1, int(float(assembled.get("duration") or 0) *
-                                       (part_path.stat().st_size / video_path.stat().st_size))
+                    try:
+                        self._active[job_id]["stage"] = "telegram_upload"
+                        await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nPreparing Telegram upload…")
+                        telegram_parts = await self._prepare_telegram_parts(video_path, assembled, job_dir)
+                        total_parts = len(telegram_parts)
+                        message_ids: list[int] = []
+                        for part_number, part_path in enumerate(telegram_parts, start=1):
+                            part_caption = caption or title
+                            if total_parts > 1:
+                                part_caption = f"{part_caption}\n📦 Part {part_number}/{total_parts}"
+                            part_metadata = dict(assembled)
+                            if total_parts > 1:
+                                part_metadata["duration"] = max(
+                                    1, int(float(assembled.get("duration") or 0) *
+                                           (part_path.stat().st_size / video_path.stat().st_size))
+                                )
+                            self._active[job_id]["stage"] = f"telegram_upload_{part_number}_of_{total_parts}"
+                            await status_message.edit_text(
+                                f"☁️ <b>{safe_title[:160]}</b>\n"
+                                f"Uploading Telegram part {part_number}/{total_parts}…"
                             )
-                        self._active[job_id]["stage"] = f"telegram_upload_{part_number}_of_{total_parts}"
-                        await status_message.edit_text(
-                            f"☁️ <b>{safe_title[:160]}</b>\n"
-                            f"Uploading Telegram part {part_number}/{total_parts}…"
+                            message_id = await self._send_telegram(
+                                part_path, part_caption, thumbnail if part_number == 1 else "",
+                                part_metadata, int(dump_channel)
+                            )
+                            if message_id is not None:
+                                message_ids.append(message_id)
+                        result["telegram_message_ids"] = message_ids
+                        result["telegram_message_id"] = message_ids[0] if message_ids else None
+                        result["telegram_parts"] = total_parts
+                        result["telegram_chat_id"] = int(dump_channel)
+                        await self._save_history(
+                            code=code, source=source, url=url, title=title,
+                            metadata=assembled, result=result, destination=destination,
                         )
-                        message_id = await self._send_telegram(
-                            part_path, part_caption, thumbnail if part_number == 1 else "",
-                            part_metadata, int(dump_channel)
-                        )
-                        if message_id is not None:
-                            message_ids.append(message_id)
-                    result["telegram_message_ids"] = message_ids
-                    result["telegram_message_id"] = message_ids[0] if message_ids else None
-                    result["telegram_parts"] = total_parts
-                    result["telegram_chat_id"] = int(dump_channel)
-                    await self._save_history(
-                        code=code, source=source, url=url, title=title,
-                        metadata=assembled, result=result, destination=destination,
-                    )
+                    except Exception as exc:
+                        log.exception("Telegram delivery failed for %s", code)
+                        result["telegram_error"] = str(exc)[:500]
+                        delivery_errors.append("Telegram: " + str(exc)[:250])
 
                 if destination in ("filenext", "both"):
-                    if not self.file_next.configured:
-                        raise RuntimeError("FileNext selected but FILENEXT_API_KEY(S) is not configured")
-                    configured_card_chat = self.worker_settings.get("filenext_chat")
-                    card_chat = chat_id if not configured_card_chat or str(configured_card_chat).lower() == "off" else int(configured_card_chat)
-                    self._active[job_id]["stage"] = "filenext_upload"
-                    await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading to FileNext…")
-                    uploaded = await self.file_next.upload(str(video_path))
-                    share_url = uploaded["share_url"]
-                    result["filenext_url"] = share_url
-                    result["filenext_file_id"] = uploaded.get("file_id")
-                    result["filenext_chat_id"] = int(card_chat)
-                    await self._save_history(
-                        code=code, source=source, url=url, title=title,
-                        metadata=assembled, result=result, destination=destination,
+                    try:
+                        if not self.file_next.configured:
+                            raise RuntimeError("FileNext selected but FILENEXT_API_KEY(S) is not configured")
+                        configured_card_chat = self.worker_settings.get("filenext_chat")
+                        card_chat = chat_id if not configured_card_chat or str(configured_card_chat).lower() == "off" else int(configured_card_chat)
+                        self._active[job_id]["stage"] = "filenext_upload"
+                        await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading original video to FileNext…")
+                        uploaded = await self.file_next.upload(str(video_path))
+                        share_url = uploaded["share_url"]
+                        result["filenext_url"] = share_url
+                        result["filenext_file_id"] = uploaded.get("file_id")
+                        result["filenext_chat_id"] = int(card_chat)
+                        await self._save_history(
+                            code=code, source=source, url=url, title=title,
+                            metadata=assembled, result=result, destination=destination,
+                        )
+                        card = (
+                            "☁️ <b>FETCHJAV · FILENEXT VIDEO</b>\n"
+                            "━━━━━━━━━━━━━━━━━━━━\n"
+                            f"🎬 {safe_title[:800]}\n"
+                            f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
+                            f"🔗 {html.escape(share_url)}"
+                        )
+                        sent_card = await self.bot.send_message(
+                            int(card_chat), card, disable_web_page_preview=False
+                        )
+                        result["filenext_card_message_id"] = sent_card.message_id
+                    except Exception as exc:
+                        log.exception("FileNext delivery failed for %s", code)
+                        result["filenext_error"] = str(exc)[:500]
+                        delivery_errors.append("FileNext: " + str(exc)[:250])
+
+                if delivery_errors:
+                    keep_job_dir = True
+                    raise RuntimeError(
+                        "One or more selected destinations failed. "
+                        + " | ".join(delivery_errors)
                     )
-                    card = (
-                        "☁️ <b>FETCHJAV · FILENEXT VIDEO</b>\n"
-                        "━━━━━━━━━━━━━━━━━━━━\n"
-                        f"🎬 {safe_title[:800]}\n"
-                        f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
-                        f"🔗 {html.escape(share_url)}"
-                    )
-                    sent_card = await self.bot.send_message(
-                        int(card_chat), card, disable_web_page_preview=False
-                    )
-                    result["filenext_card_message_id"] = sent_card.message_id
 
             await status_message.edit_text(
                 f"✅ <b>{safe_title[:180]}</b>\n"
@@ -421,19 +444,33 @@ class FetchPipeline:
             )
             return result
         except asyncio.CancelledError:
+            if video_path is not None and video_path.is_file():
+                keep_job_dir = True
             try:
-                await status_message.edit_text("🛑 <b>FetchJAV job cancelled.</b>")
+                suffix = f"\nOriginal retained at: <code>{html.escape(str(video_path))}</code>" if keep_job_dir and video_path else ""
+                await status_message.edit_text("🛑 <b>FetchJAV job cancelled.</b>" + suffix)
             except Exception:
                 pass
             raise
         except Exception as exc:
+            if video_path is not None and video_path.is_file():
+                keep_job_dir = True
             log.exception("Fetch/delivery failed for %s", url)
-            await status_message.edit_text("❌ <b>FetchJAV failed</b>\n<code>" + html.escape(str(exc)[:700]) + "</code>")
+            suffix = (
+                "\n\n🗂 Original and any Telegram parts retained for retry:\n<code>"
+                + html.escape(str(job_dir)) + "</code>"
+            ) if keep_job_dir else ""
+            await status_message.edit_text(
+                "❌ <b>FetchJAV failed</b>\n<code>" + html.escape(str(exc)[:700]) + "</code>" + suffix
+            )
             raise
         finally:
             self._active.pop(job_id, None)
             self._reserved_urls.discard(canonical)
-            shutil.rmtree(job_dir, ignore_errors=True)
+            if keep_job_dir:
+                log.warning("Preserving failed FetchJAV job files for retry: %s", job_dir)
+            else:
+                shutil.rmtree(job_dir, ignore_errors=True)
 
     async def close(self) -> None:
         if self._client is not None:
