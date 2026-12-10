@@ -27,6 +27,7 @@ import tempfile
 import ctypes
 import sys
 from urllib.parse import urlsplit, urlunsplit, urljoin
+from translation import translate_to_english
 from video_identity import (
     normalize_source_subtitle_evidence,
     trusted_chinese_subtitle_evidence,
@@ -570,6 +571,7 @@ class M3U8Crawler:
             self.add_source_video_metadata({'url': self._url})
             if self.is_url_vaildate():
                 if self._targetName:
+                    self._targetName = translate_to_english(self._targetName)
                     self._targetName = _sanitize_filename(self._targetName)
                     self._targetName = _apply_filename_mode(
                         self._targetName, self._filename_mode)
