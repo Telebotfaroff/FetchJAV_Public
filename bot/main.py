@@ -185,6 +185,15 @@ async def main() -> None:
 
 
 
+    @dp.message(F.text & ~F.text.startswith("/"))
+    async def direct_video_url(message: Message) -> None:
+        if not is_allowed(message, settings):
+            return
+        url = (message.text or "").strip()
+        if not supported_video_url(url):
+            return
+        await inspect_video(message, url)
+
     auto_runs: dict[int, dict] = {}
     auto_listings = [
         "https://missav.ws/dm265/en",
