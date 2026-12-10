@@ -52,7 +52,7 @@ The root `config/bot.json` is not read because it belongs to another bot.
 
 - Repository: `Telebotfaroff/FetchJAV_Public`
 - Branch: `py`
-- Runtime: Python 3.12
+- Runtime: Python 3.11
 - Install command: `pip install -r requirements.txt`
 - Start command: `python bot.py`
 
