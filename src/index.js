@@ -1043,7 +1043,30 @@ bot.command("help", async ctx => {
     { parse_mode: "HTML" }
   );
 });
-function fileNextModeText(){return "☁️ <b>FILENEXT MODE</b>\n━━━━━━━━━━━━━━━━━━━━\n⬇️ Downloads "+fileNextModeDownloadQueue.pending+"/"+fileNextModeDownloadQueue.concurrency+" · ⬆️ Uploads "+fileNextModeUploadQueue.pending+"/"+fileNextModeUploadQueue.concurrency+"\n\nSeparate upload history and duplicate tracking. Send video URLs or MissAV listing URLs for bulk selection.";}\nfunction fileNextModeSettingsText(){return "☁️ <b>FILENEXT MODE WORKERS</b>\n━━━━━━━━━━━━━━━━━━━━\n⬇️ Download: <b>"+fileNextModeDownloadQueue.concurrency+"/5</b>\n⬆️ Upload: <b>"+fileNextModeUploadQueue.concurrency+"/5</b>\n🧩 Assembly: <b>"+fileNextModeAssemblyQueue.concurrency+"/5</b>\n🧵 Segments/video: <b>"+fileNextModeSegmentWorkers+"/16</b>\n🎞 Quality: <b>"+escapeHtml(defaultQualityLabel(fileNextModeQuality))+"</b>";}\nfunction fileNextModeSettingsKeyboard(){return new InlineKeyboard().text("⬇️ Download −","fnworkers:download:"+Math.max(1,fileNextModeDownloadQueue.concurrency-1)).text("＋","fnworkers:download:"+Math.min(5,fileNextModeDownloadQueue.concurrency+1)).row().text("⬆️ Upload −","fnworkers:upload:"+Math.max(1,fileNextModeUploadQueue.concurrency-1)).text("＋","fnworkers:upload:"+Math.min(5,fileNextModeUploadQueue.concurrency+1)).row().text("‹ Settings","settings:home");}
+function fileNextModeText() {
+  return `☁️ <b>FILENEXT MODE</b>
+━━━━━━━━━━━━━━━━━━━━
+⬇️ Downloads ${fileNextModeDownloadQueue.pending}/${fileNextModeDownloadQueue.concurrency} · ⬆️ Uploads ${fileNextModeUploadQueue.pending}/${fileNextModeUploadQueue.concurrency}
+
+Separate upload history and duplicate tracking. Send video URLs or MissAV listing URLs for bulk selection.`;
+}
+function fileNextModeSettingsText() {
+  return `☁️ <b>FILENEXT MODE WORKERS</b>
+━━━━━━━━━━━━━━━━━━━━
+⬇️ Download: <b>${fileNextModeDownloadQueue.concurrency}/5</b>
+⬆️ Upload: <b>${fileNextModeUploadQueue.concurrency}/5</b>
+🧩 Assembly: <b>${fileNextModeAssemblyQueue.concurrency}/5</b>
+🧵 Segments/video: <b>${fileNextModeSegmentWorkers}/16</b>
+🎞 Quality: <b>${escapeHtml(defaultQualityLabel(fileNextModeQuality))}</b>`;
+}
+function fileNextModeSettingsKeyboard() {
+  return new InlineKeyboard()
+    .text("⬇️ Download −", "fnworkers:download:" + Math.max(1, fileNextModeDownloadQueue.concurrency - 1))
+    .text("＋", "fnworkers:download:" + Math.min(5, fileNextModeDownloadQueue.concurrency + 1)).row()
+    .text("⬆️ Upload −", "fnworkers:upload:" + Math.max(1, fileNextModeUploadQueue.concurrency - 1))
+    .text("＋", "fnworkers:upload:" + Math.min(5, fileNextModeUploadQueue.concurrency + 1)).row()
+    .text("‹ Settings", "settings:home");
+}
 function qualitySettingsText() {
   return "🎞 <b>DEFAULT VIDEO QUALITY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "Current default  ·  <b>" + escapeHtml(defaultQualityLabel(defaultQuality)) + "</b>\n\n" +
