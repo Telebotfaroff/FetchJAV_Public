@@ -434,10 +434,12 @@ async def main() -> None:
         await message.answer(listing_text(batch, 0), parse_mode="HTML",
                               reply_markup=listing_markup(batch_id, batch, 0))
 
-    async def queue_listing_entries(batch: dict, indices: list[int]) -> None:
-        queued = 0
+    async def queue_listing_entries(batch: dict, indices: list[int]) -> int:
         available = max(0, pipeline.max_pending_jobs - pipeline.active_count)
-        for index in indices[:available]:
+        chosen = []
+        for index in indices:
+            if len(chosen) >= available:
+                break
             if index < 0 or index >= len(batch["entries"]) or index in batch["queued"]:
                 continue
             entry = batch["entries"][index]
@@ -445,18 +447,94 @@ async def main() -> None:
             if not supported_video_url(url):
                 continue
             batch["queued"].add(index)
-            status = await bot.send_message(batch["chat_id"], "⏳ Queued: " + html.escape(str(entry.get("title") or "Video")[:100]))
-            await asyncio.sleep(0.12)
-            async def run_entry(video_url=url, status_message=status, chat=batch["chat_id"]):
+            chosen.append({"url": url, "title": str(entry.get("title") or "Video")[:100],
+                           "stage": "queued", "status": "Waiting for a worker"})
+        if not chosen:
+            batch["selected"].clear()
+            return 0
+
+        dashboard = await bot.send_message(
+            batch["chat_id"],
+            "🚀 <b>FETCHJAV · BULK CONTROL</b>\nPreparing selected downloads…",
+            parse_mode="HTML"
+        )
+        state = {"jobs": chosen, "last_edit": 0.0, "lock": asyncio.Lock()}
+
+        async def refresh_dashboard(force: bool = False) -> None:
+            async with state["lock"]:
+                now = asyncio.get_running_loop().time()
+                if not force and now - state["last_edit"] < 2.5:
+                    return
+                state["last_edit"] = now
+                jobs = state["jobs"]
+                counts = {key: sum(1 for job in jobs if job["stage"] == key)
+                          for key in ("queued", "download", "assembly", "upload", "complete", "failed")}
+                finished = counts["complete"] + counts["failed"]
+                lines = []
+                priority = {"upload": 0, "assembly": 1, "download": 2, "queued": 3}
+                for job in sorted(jobs, key=lambda item: priority.get(item["stage"], 9))[:7]:
+                    labels = {"queued": "⏳ Queued", "download": "⬇️ Downloading",
+                              "assembly": "🧩 Assembling", "upload": "☁️ Uploading",
+                              "complete": "✅ Complete", "failed": "❌ Failed"}
+                    raw_status = str(job.get("status") or "")
+                    import re
+                    match = re.search(r"(\d{1,3}\.\d+|\d{1,3})%", raw_status)
+                    progress = f" · {match.group(0)}" if match else ""
+                    lines.append("• <b>" + html.escape(job["title"][:70]) + "</b>\n  "
+                                 + labels.get(job["stage"], job["stage"]) + progress)
+                body = (
+                    "🚀 <b>FETCHJAV · BULK CONTROL</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                    f"📦 Jobs: <b>{len(jobs)}</b> · 📈 Finished: <b>{finished}/{len(jobs)}</b>\n"
+                    f"✅ Done: <b>{counts['complete']}</b> · ❌ Failed: <b>{counts['failed']}</b>\n"
+                    f"⬇️ Download: <b>{counts['download']}</b> · 🧩 Assembly: <b>{counts['assembly']}</b>\n"
+                    f"☁️ Upload: <b>{counts['upload']}</b> · ⏳ Queued: <b>{counts['queued']}</b>\n"
+                    "━━━━━━━━━━━━━━━━━━━━\n"
+                    + ("\n".join(lines) if lines else "<i>All selected jobs finished.</i>")
+                )
                 try:
-                    await pipeline.fetch_and_deliver(url=video_url, chat_id=chat, status_message=status)
-                except Exception as exc:
-                    log.exception("Queued listing download failed: %s", video_url)
-                    await safe_edit_text(status_message, "❌ <b>Queued download failed</b>\n<code>" + html.escape(str(exc)[:400]) + "</code>")
-            asyncio.create_task(run_entry())
-            queued += 1
+                    await safe_edit_text(dashboard, body)
+                except Exception:
+                    log.debug("Bulk dashboard refresh failed", exc_info=True)
+
+        class DashboardStatus:
+            def __init__(self, job):
+                self.job = job
+
+            async def edit_text(self, text: str, **kwargs) -> None:
+                self.job["status"] = text
+                lowered = text.lower()
+                if "failed" in lowered or "❌" in text:
+                    self.job["stage"] = "failed"
+                elif "history saved" in lowered or "delivery complete" in lowered or "📨 telegram:" in lowered:
+                    self.job["stage"] = "complete"
+                elif "upload" in lowered or "filenext" in lowered or "telegram part" in lowered:
+                    self.job["stage"] = "upload"
+                elif "assembl" in lowered or "merging" in lowered:
+                    self.job["stage"] = "assembly"
+                elif "download" in lowered or "inspect" in lowered or "segment" in lowered:
+                    self.job["stage"] = "download"
+                await refresh_dashboard()
+
+        async def run_entry(job):
+            proxy = DashboardStatus(job)
+            try:
+                await pipeline.fetch_and_deliver(
+                    url=job["url"], chat_id=batch["chat_id"], status_message=proxy
+                )
+                job["stage"] = "complete"
+                job["status"] = "Delivery complete"
+            except Exception as exc:
+                job["stage"] = "failed"
+                job["status"] = str(exc)[:250]
+                log.exception("Queued listing download failed: %s", job["url"])
+            finally:
+                await refresh_dashboard(force=True)
+
+        for job in chosen:
+            asyncio.create_task(run_entry(job))
         batch["selected"].clear()
-        return queued
+        await refresh_dashboard(force=True)
+        return len(chosen)
 
     @dp.message(Command("search"))
     async def search_command(message: Message) -> None:
