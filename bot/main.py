@@ -398,6 +398,19 @@ async def main() -> None:
             await query.answer()
             return
 
+        if data.startswith("scat:"):
+            if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
+                await query.answer("Access denied.", show_alert=True)
+                return
+            category = data.split(":", 1)[1]
+            if category not in {"home", *SETTINGS_CATEGORIES.keys()}:
+                await query.answer("Unknown settings category.", show_alert=True)
+                return
+            await query.answer()
+            await query.message.edit_text(settings_text(category), parse_mode="HTML",
+                                          reply_markup=settings_markup(category))
+            return
+
         if data.startswith("cfg:"):
             if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
                 await query.answer("Access denied.", show_alert=True)
@@ -439,8 +452,9 @@ async def main() -> None:
                 await pipeline.update_worker_settings(changes)
                 worker_settings.update(changes)
                 await query.answer("Saved and applied.")
-                await query.message.edit_text(settings_text(), parse_mode="HTML",
-                                              reply_markup=settings_markup())
+                category = "delivery" if key == "upload_destination" else "quality" if key == "default_quality" else "workers"
+                await query.message.edit_text(settings_text(category), parse_mode="HTML",
+                                              reply_markup=settings_markup(category))
             except Exception as exc:
                 log.exception("Could not save runtime setting %s", key)
                 await query.answer("Could not save setting.", show_alert=True)
@@ -505,61 +519,96 @@ async def main() -> None:
         await query.message.edit_reply_markup(reply_markup=listing_markup(batch_id, batch, 0))
 
 
-    def settings_text() -> str:
-        destination = str(worker_settings["upload_destination"]).title()
-        quality = str(worker_settings["default_quality"]).upper()
-        dump = str(worker_settings["dump_channel"] or "Requester")
-        card = str(worker_settings["filenext_chat"] or "Off")
-        return (
-            "⚙️ <b>FETCHJAV SETTINGS</b>\\n"
-            "━━━━━━━━━━━━━━━━━━━━\\n"
-            f"📤 Delivery: <b>{html.escape(destination)}</b>\\n"
-            f"🎞 Quality: <b>{html.escape(quality)}</b>\\n"
-            f"📨 Dump chat: <code>{html.escape(dump)}</code>\\n"
-            f"🗂 FileNext chat: <code>{html.escape(card)}</code>\\n\\n"
-            "<b>Workers</b>\\n"
-            f"⬇️ Download: <b>{worker_settings['download_workers']}</b>  "
-            f"🧩 Assembly: <b>{worker_settings['assembly_workers']}</b>  "
-            f"⬆️ Upload: <b>{worker_settings['upload_workers']}</b>\\n"
-            f"🧵 Segments/video: <b>{worker_settings['segment_workers']}</b>  "
-            f"📦 FileNext chunks: <b>{worker_settings['filenext_chunk_workers']}</b>\\n\\n"
-            "Tap a short button below to change one setting. Changes save automatically."
-        )
+    SETTINGS_CATEGORIES = {
+        "delivery": "📤 Delivery",
+        "quality": "🎞 Quality",
+        "workers": "⚙️ Workers",
+        "channels": "📡 Channels",
+    }
 
-    def settings_markup() -> InlineKeyboardMarkup:
-        rows = [
-            [InlineKeyboardButton(
+    def settings_text(category: str = "home") -> str:
+        lines = ["⚙️ <b>FETCHJAV SETTINGS</b>", "━━━━━━━━━━━━━━━━━━━━"]
+        if category == "home":
+            lines.extend([
+                "Choose a category to configure:",
+                "",
+                f"📤 Delivery: <b>{html.escape(str(worker_settings['upload_destination']).title())}</b>",
+                f"🎞 Quality: <b>{html.escape(str(worker_settings['default_quality']).upper())}</b>",
+                f"⚙️ Workers: <b>{worker_settings['download_workers']} download · {worker_settings['assembly_workers']} assembly · {worker_settings['upload_workers']} upload</b>",
+                f"📡 Channels: <b>{'Configured' if worker_settings['dump_channel'] or worker_settings['filenext_chat'] else 'Not configured'}</b>",
+            ])
+        elif category == "delivery":
+            lines.extend(["<b>📤 DELIVERY</b>", "", "Choose where completed videos are sent:",
+                          f"Current: <b>{html.escape(str(worker_settings['upload_destination']).title())}</b>"])
+        elif category == "quality":
+            lines.extend(["<b>🎞 VIDEO QUALITY</b>", "", "Choose the default download quality:",
+                          f"Current: <b>{html.escape(str(worker_settings['default_quality']).upper())}</b>"])
+        elif category == "workers":
+            lines.extend([
+                "<b>⚙️ WORKER LIMITS</b>", "",
+                f"⬇️ Download workers: <b>{worker_settings['download_workers']}/3</b>",
+                f"🧩 Assembly workers: <b>{worker_settings['assembly_workers']}/3</b>",
+                f"⬆️ Upload workers: <b>{worker_settings['upload_workers']}/3</b>",
+                f"🧵 Segments per video: <b>{worker_settings['segment_workers']}/16</b>",
+                f"📦 FileNext chunk workers: <b>{worker_settings['filenext_chunk_workers']}/8</b>",
+                "", "Tap a number to change that worker limit.",
+            ])
+        elif category == "channels":
+            dump = str(worker_settings["dump_channel"] or "Requester")
+            card = str(worker_settings["filenext_chat"] or "Off")
+            lines.extend([
+                "<b>📡 DESTINATION CHANNELS</b>", "",
+                f"📨 Telegram dump: <code>{html.escape(dump)}</code>",
+                f"🗂 FileNext card: <code>{html.escape(card)}</code>",
+                "", "Set these with /setdumpchannel and /setfilenextchat.",
+                "Use the command with <code>off</code> to disable a destination.",
+            ])
+        lines.append("")
+        lines.append("Changes are saved automatically.")
+        return "\n".join(lines)
+
+    def settings_markup(category: str = "home") -> InlineKeyboardMarkup:
+        rows = []
+        if category == "home":
+            rows = [[InlineKeyboardButton(text=label, callback_data=f"scat:{key}")]
+                    for key, label in SETTINGS_CATEGORIES.items()]
+        elif category == "delivery":
+            rows = [[InlineKeyboardButton(
                 text=("✓ " if worker_settings["upload_destination"] == value else "") + label,
                 callback_data=f"cfg:upload_destination:{value}"
-            ) for value, label in (("telegram", "Telegram"), ("filenext", "FileNext"), ("both", "Both"))],
-            [InlineKeyboardButton(
-                text=("✓ " if str(worker_settings["default_quality"]) == value else "") + label,
-                callback_data=f"cfg:default_quality:{value}"
-            ) for value, label in (("highest", "Best"), ("1080", "1080p"), ("720", "720p"))],
-            [InlineKeyboardButton(
-                text=("✓ " if str(worker_settings["default_quality"]) == value else "") + label,
-                callback_data=f"cfg:default_quality:{value}"
-            ) for value, label in (("480", "480p"), ("360", "360p"))],
-        ]
-        for key, label, emoji in (
-            ("download_workers", "Download", "⬇️"),
-            ("assembly_workers", "Assembly", "🧩"),
-            ("upload_workers", "Upload", "⬆️"),
-        ):
-            rows.append([InlineKeyboardButton(
-                text=f"{emoji} {value}" + (" ✓" if int(worker_settings[key]) == value else ""),
-                callback_data=f"cfg:{key}:{value}"
-            ) for value in range(1, 4)])
-        for key, label, emoji, values in (
-            ("segment_workers", "Segments", "🧵", (2, 4, 8, 12, 16)),
-            ("filenext_chunk_workers", "FileNext", "📦", (1, 2, 4, 6, 8)),
-        ):
-            current = int(worker_settings[key])
-            for offset in range(0, len(values), 3):
+            ) for value, label in (("telegram", "Telegram"), ("filenext", "FileNext"), ("both", "Both"))]]
+        elif category == "quality":
+            rows = [
+                [InlineKeyboardButton(
+                    text=("✓ " if str(worker_settings["default_quality"]) == value else "") + label,
+                    callback_data=f"cfg:default_quality:{value}"
+                ) for value, label in (("highest", "Best"), ("1080", "1080p"), ("720", "720p"))],
+                [InlineKeyboardButton(
+                    text=("✓ " if str(worker_settings["default_quality"]) == value else "") + label,
+                    callback_data=f"cfg:default_quality:{value}"
+                ) for value, label in (("480", "480p"), ("360", "360p"))],
+            ]
+        elif category == "workers":
+            for key, emoji in (
+                ("download_workers", "⬇️"),
+                ("assembly_workers", "🧩"),
+                ("upload_workers", "⬆️"),
+            ):
+                rows.append([InlineKeyboardButton(
+                    text=f"{emoji} {value}" + (" ✓" if int(worker_settings[key]) == value else ""),
+                    callback_data=f"cfg:{key}:{value}"
+                ) for value in range(1, 4)])
+            for key, emoji, values in (
+                ("segment_workers", "🧵", (2, 4, 8, 12, 16)),
+                ("filenext_chunk_workers", "📦", (1, 2, 4, 6, 8)),
+            ):
+                current = int(worker_settings[key])
                 rows.append([InlineKeyboardButton(
                     text=f"{emoji} {value}" + (" ✓" if current == value else ""),
                     callback_data=f"cfg:{key}:{value}"
-                ) for value in values[offset:offset + 3]])
+                ) for value in values])
+        if category != "home":
+            rows.append([InlineKeyboardButton(text="‹ Back to Settings", callback_data="scat:home")])
         return InlineKeyboardMarkup(inline_keyboard=rows)
 
     @dp.message(Command("help"))
@@ -697,7 +746,7 @@ async def main() -> None:
         if not is_allowed(message, settings):
             await message.answer("Access denied.")
             return
-        await message.answer(settings_text(), parse_mode="HTML", reply_markup=settings_markup())
+        await message.answer(settings_text("home"), parse_mode="HTML", reply_markup=settings_markup("home"))
 
     await bot.set_my_commands([
         BotCommand(command="start", description="Open FetchJAV"),
