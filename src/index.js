@@ -711,7 +711,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         "⏱ ETA: <code>" + eta + "</code>\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
         "<i>Downloading source segments…</i>");
-    }, { quality, workers: segmentWorkers });
+    }, { quality, workers: (filenextMode ? fileNextModeSegmentWorkers : segmentWorkers) });
     state.handle = handle;
     if (state.cancelled) handle.cancel();
     const file = await handle.promise;
@@ -740,7 +740,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           "⚙️ FFmpeg is combining the downloaded segments.\n" +
           "📦 Output: <code>One complete MP4 file</code>\n\n" +
           "<i>Upload will begin automatically when validation finishes…</i>");
-      }, { quality, workers: segmentWorkers });
+      }, { quality, workers: (filenextMode ? fileNextModeSegmentWorkers : segmentWorkers) });
       state.handle = handle;
       if (state.cancelled) handle.cancel();
       const assembled = await handle.promise;
@@ -1043,7 +1043,8 @@ bot.command("help", async ctx => {
     { parse_mode: "HTML" }
   );
 });
-function fileNextModeText(){return "☁️ <b>FILENEXT MODE</b>\n━━━━━━━━━━━━━━━━━━━━\n⬇️ Downloads "+fileNextModeDownloadQueue.pending+"/"+fileNextModeDownloadQueue.concurrency+" · ⬆️ Uploads "+fileNextModeUploadQueue.pending+"/"+fileNextModeUploadQueue.concurrency+"\n\nSeparate upload history and duplicate tracking. Send video URLs or MissAV listing URLs for bulk selection.";}\nfunction fileNextModeSettingsText(){return "☁️ <b>FILENEXT MODE WORKERS</b>\n━━━━━━━━━━━━━━━━━━━━\n⬇️ Download: <b>"+fileNextModeDownloadQueue.concurrency+"/5</b>\n⬆️ Upload: <b>"+fileNextModeUploadQueue.concurrency+"/5</b>\n🧩 Assembly: <b>"+fileNextModeAssemblyQueue.concurrency+"/5</b>\n🧵 Segments/video: <b>"+fileNextModeSegmentWorkers+"/16</b>\n🎞 Quality: <b>"+escapeHtml(defaultQualityLabel(fileNextModeQuality))+"</b>";}\nfunction fileNextModeSettingsKeyboard(){return new InlineKeyboard().text("⬇️ Download −","fnworkers:download:"+Math.max(1,fileNextModeDownloadQueue.concurrency-1)).text("＋","fnworkers:download:"+Math.min(5,fileNextModeDownloadQueue.concurrency+1)).row().text("⬆️ Upload −","fnworkers:upload:"+Math.max(1,fileNextModeUploadQueue.concurrency-1)).text("＋","fnworkers:upload:"+Math.min(5,fileNextModeUploadQueue.concurrency+1)).row().text("‹ Settings","settings:home");}\nfunction qualitySettingsText() {
+function fileNextModeText(){return "☁️ <b>FILENEXT MODE</b>\n━━━━━━━━━━━━━━━━━━━━\n⬇️ Downloads "+fileNextModeDownloadQueue.pending+"/"+fileNextModeDownloadQueue.concurrency+" · ⬆️ Uploads "+fileNextModeUploadQueue.pending+"/"+fileNextModeUploadQueue.concurrency+"\n\nSeparate upload history and duplicate tracking. Send video URLs or MissAV listing URLs for bulk selection.";}\nfunction fileNextModeSettingsText(){return "☁️ <b>FILENEXT MODE WORKERS</b>\n━━━━━━━━━━━━━━━━━━━━\n⬇️ Download: <b>"+fileNextModeDownloadQueue.concurrency+"/5</b>\n⬆️ Upload: <b>"+fileNextModeUploadQueue.concurrency+"/5</b>\n🧩 Assembly: <b>"+fileNextModeAssemblyQueue.concurrency+"/5</b>\n🧵 Segments/video: <b>"+fileNextModeSegmentWorkers+"/16</b>\n🎞 Quality: <b>"+escapeHtml(defaultQualityLabel(fileNextModeQuality))+"</b>";}\nfunction fileNextModeSettingsKeyboard(){return new InlineKeyboard().text("⬇️ Download −","fnworkers:download:"+Math.max(1,fileNextModeDownloadQueue.concurrency-1)).text("＋","fnworkers:download:"+Math.min(5,fileNextModeDownloadQueue.concurrency+1)).row().text("⬆️ Upload −","fnworkers:upload:"+Math.max(1,fileNextModeUploadQueue.concurrency-1)).text("＋","fnworkers:upload:"+Math.min(5,fileNextModeUploadQueue.concurrency+1)).row().text("‹ Settings","settings:home");}
+function qualitySettingsText() {
   return "🎞 <b>DEFAULT VIDEO QUALITY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
     "Current default  ·  <b>" + escapeHtml(defaultQualityLabel(defaultQuality)) + "</b>\n\n" +
     "<i>New downloads, including bulk and Auto mode, use this quality automatically. You can change it any time.</i>";
