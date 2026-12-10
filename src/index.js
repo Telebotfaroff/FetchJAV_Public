@@ -923,18 +923,17 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         if (split.cleanupDir) await rm(split.cleanupDir, { recursive: true, force: true }).catch(() => {});
         await unlink(file.path).catch(() => {});
         if (file.thumbnail) await unlink(file.thumbnail).catch(() => {});
-        await updateStatus(
-          "🎉 <b>FETCHJAV · DELIVERY COMPLETE</b>\n\n" +
-          "📄 " + escapeHtml(file.title) + "\n" +
-          "🎯 Destination: <b>" + (doTelegram && doFileNext ? "Telegram + FileNext" : doTelegram ? "Telegram" : "FileNext") + "</b>\n" +
-          "📦 " + formatBytes(file.size) + (telegramParts.length > 1 ? " · " + telegramParts.length + " Telegram parts" : "") + "\n" +
-          (doTelegram ? "📨 Telegram parts sent: <b>" + sentMessages.length + "</b>\n" : "") +
-          (doFileNext ? "🔗 FileNext links created: <b>" + fileNextResults.length + "</b>\n" : "") +
-          "⬇️ Download: <code>" + formatDuration(file.downloadSeconds || 0) + "</code>\n" +
-          "🧩 Assembly: <code>" + formatDuration(file.assemblySeconds || 0) + "</code>\n" +
-          "⬆️ Upload: <code>" + formatDuration((Date.now() - uploadStarted) / 1000) + "</code>\n" +
-          "⏱ Total: <b>" + formatDuration((Date.now() - file.startedAt) / 1000) + "</b>\n" +
-          "━━━━━━━━━━━━━━━━━━━━\n🧹 Temporary files removed.");
+        // Do not send a separate completion notification. Keep completion
+        // counters accurate in Auto/Bulk dashboards; manual chats retain the
+        // last live transfer status instead of receiving another message.
+        if (autoState) {
+          autoJob.status = "✅ <b>COMPLETED</b>";
+          await refreshAutoDashboard(autoState);
+        } else if (bulkState && bulkJob) {
+          bulkJob.stage = "complete";
+          bulkJob.status = "Completed";
+          await refreshBulkDashboard(bulkState);
+        }
       } catch (error) {
         console.error("[FetchJAV] Delivery failed:", error);
         const diagnosticDir = resolve(process.env.LOG_DIR || "./logs");
