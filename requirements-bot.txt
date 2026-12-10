@@ -9,6 +9,7 @@ m3u8>=6.0
 pycryptodome>=3.21
 cloudscraper>=1.2.71
 Pillow>=10
+imageio-ffmpeg>=0.5.1
 curl_cffi>=0.7
 # Install the official prebuilt WZGram wheel to bypass its source-build hook.
 https://github.com/rjriajul/wzgram/releases/download/v3.1.7/wzgram-3.1.7-py3-none-any.whl
