@@ -879,7 +879,7 @@ class M3U8Crawler:
                 try: os.remove(p)
                 except OSError: pass
         n = len(self._tsList)
-        print(f'開始合成影片...共有 {n} 個片段', flush=True)
+        print(f'Starting MP4 assembly: {n} segments', flush=True)
 
         # Keep the full-size merge/remux copies on the download volume, not the
         # system %TEMP% (often C:), which would consume up to two extra copies.
@@ -929,7 +929,7 @@ class M3U8Crawler:
             if ok:
                 moved = self._cancellable_move(out_mp4, part)
             else:
-                print('[合成] ffmpeg 無法使用或重新封裝失敗，改用原始合併（檔案可播放，但部分播放器/NAS 拖曳進度可能異常）', flush=True)
+                print('[Assembly] FFmpeg unavailable or remux failed; publishing the merged transport stream instead.', flush=True)
                 moved = self._cancellable_move(merged, part)
             if self._cancel_job or not moved:
                 if os.path.exists(part):
@@ -955,7 +955,7 @@ class M3U8Crawler:
     def _remux_to_mp4(self, merged_ts, out_mp4, workdir):
         ffmpeg = locate_ffmpeg()
         if not ffmpeg:
-            print('[合成] 找不到 ffmpeg，略過重新封裝', flush=True)
+            print('[Remux] FFmpeg not found; skipping MP4 remux.', flush=True)
             return False
         ff_dir = _ffmpeg_safe_dir(workdir)
         in_arg = os.path.join(ff_dir, os.path.basename(merged_ts))
@@ -965,7 +965,7 @@ class M3U8Crawler:
                '-fflags', '+genpts', '-i', in_arg,
                '-c', 'copy', '-movflags', '+faststart',
                '-avoid_negative_ts', 'make_zero', out_arg]
-        print('正在重新封裝為可正常拖曳的 MP4 ...', flush=True)
+        print('Remuxing into a seekable MP4...', flush=True)
         try:
             with open(log_path, 'wb') as errf:
                 proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
@@ -996,7 +996,7 @@ class M3U8Crawler:
                 finally:
                     self._ffmpeg_proc = None
         except Exception as e:
-            print(f'[合成] ffmpeg 執行錯誤: {e}', flush=True)
+            print(f'[Remux] FFmpeg execution error: {e}', flush=True)
             return False
         if self._cancel_job:
             return False
@@ -1008,7 +1008,7 @@ class M3U8Crawler:
                 tail = f.read()[-800:]
         except Exception:
             pass
-        print(f'[合成] ffmpeg 重新封裝失敗 rc={proc.returncode}: {tail}', flush=True)
+        print(f'[Remux] FFmpeg failed (exit {proc.returncode}): {tail}', flush=True)
         return False
 
     def _scrape(self, task):
