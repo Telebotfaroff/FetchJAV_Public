@@ -15,10 +15,45 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+import aiohttp
+
 from wzgram import Client
 from bot.filenext import FileNextClient
 
 log = logging.getLogger("fetchjav.pipeline")
+_title_translation_cache: dict[str, str] = {}
+
+
+async def _english_title(value: str) -> str:
+    """Translate CJK titles for user-facing messages while retaining source metadata."""
+    title = str(value or "").strip()
+    if not title or not any(
+        "\\u3040" <= ch <= "\\u30ff" or "\\u3400" <= ch <= "\\u9fff"
+        for ch in title
+    ):
+        return title
+    cached = _title_translation_cache.get(title)
+    if cached:
+        return cached
+    try:
+        timeout = aiohttp.ClientTimeout(total=8, connect=4)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(
+                "https://translate.googleapis.com/translate_a/single",
+                params={"client": "gtx", "sl": "auto", "tl": "en", "dt": "t", "q": title[:500]},
+            ) as response:
+                response.raise_for_status()
+                payload = await response.json(content_type=None)
+        translated = "".join(
+            str(segment[0]) for segment in (payload[0] or [])
+            if isinstance(segment, list) and segment and segment[0]
+        ).strip()
+        if translated:
+            _title_translation_cache[title] = translated
+            return translated
+    except Exception:
+        log.warning("Could not translate video title for progress messages", exc_info=True)
+    return title
 
 
 class AdjustableSemaphore:
@@ -370,7 +405,8 @@ class FetchPipeline:
                 await status_message.edit_text("🔎 <b>FETCHJAV</b>\nInspecting video page…")
                 info = await self._worker("inspect", url, job_dir)
                 title = str(info.get("title") or "FetchJAV video")
-                safe_title = html.escape(title)
+                display_title = await _english_title(title)
+                safe_title = html.escape(display_title or title)
                 thumbnail = str(info.get("thumbnail") or "")
                 worker_env = {
                     "RESOLUTION": str(quality or self.worker_settings.get("default_quality", "highest")),
