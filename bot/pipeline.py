@@ -336,7 +336,7 @@ class FetchPipeline:
                 Path(thumb_path).unlink(missing_ok=True)
 
     async def fetch_and_deliver(self, *, url: str, chat_id: int, status_message,
-                                caption: str = "") -> dict[str, Any]:
+                                caption: str = "", quality: str | None = None) -> dict[str, Any]:
         code, source = self._identity(url)
         canonical = self.store.canonical_url(url) if self.store is not None else url.split("?")[0].rstrip("/")
         async with self._identity_lock:
@@ -373,7 +373,7 @@ class FetchPipeline:
                 safe_title = html.escape(title)
                 thumbnail = str(info.get("thumbnail") or "")
                 worker_env = {
-                    "RESOLUTION": str(self.worker_settings.get("default_quality", "highest")),
+                    "RESOLUTION": str(quality or self.worker_settings.get("default_quality", "highest")),
                     "MAX_WORKERS_PER_VIDEO": str(self.worker_settings.get("segment_workers", 4)),
                 }
 
