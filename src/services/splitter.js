@@ -3,7 +3,12 @@ import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
-export const TELEGRAM_SAFE_PART_BYTES = 1_950_000_000;
+// Set TELEGRAM_MAX_FILE_BYTES=4000000000 for a Premium MTProto uploader.
+const TELEGRAM_MAX_FILE_BYTES = Math.max(
+  100_000_000,
+  Number(process.env.TELEGRAM_MAX_FILE_BYTES || 2_000_000_000)
+);
+export const TELEGRAM_SAFE_PART_BYTES = TELEGRAM_MAX_FILE_BYTES - 50_000_000;
 function run(command, args) {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
@@ -57,7 +62,7 @@ export async function splitForTelegram(inputPath, storageDir) {
       segmentTime *= Math.min(0.8, TELEGRAM_SAFE_PART_BYTES / largest * 0.9);
       if (segmentTime < 1) break;
     }
-    throw new Error("Could not create Telegram-safe parts below 1.95 GB. Original video has been retained.");
+    throw new Error("Could not create Telegram-safe parts below " + (TELEGRAM_SAFE_PART_BYTES / 1_000_000_000).toFixed(2) + " GB. Original video has been retained.");
   } catch (error) {
     await rm(cleanupDir, { recursive: true, force: true }).catch(() => {});
     throw error;
