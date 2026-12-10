@@ -1,4 +1,5 @@
-import { open, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { request } from "undici";
 
 const DAILY_LIMIT_BYTES = 10 * 1024 ** 3;
@@ -149,11 +150,12 @@ export class FileNextClient {
 
       const urls = new Map((Array.isArray(started.parts) ? started.parts : [])
         .map(part => [Number(part.part_number), part.url]));
-      const file = await open(filePath, "r");
-      const configuredWorkers = Number(process.env.FILENEXT_CHUNK_WORKERS || 4);
+      // Stream each part from disk instead of allocating a part-sized Buffer.
+      // Memory use stays near chunkWorkers × STREAM_HIGH_WATER_MARK.
+      const configuredWorkers = Number(process.env.FILENEXT_CHUNK_WORKERS || 2);
       const chunkWorkers = Number.isFinite(configuredWorkers)
-        ? Math.max(1, Math.min(8, Math.floor(configuredWorkers)))
-        : 4;
+        ? Math.max(1, Math.min(4, Math.floor(configuredWorkers)))
+        : 2;
       let nextPart = 1;
       let urlFetchQueue = Promise.resolve();
       let workerError = null;
@@ -182,19 +184,21 @@ export class FileNextClient {
           if (partNumber > partCount) return;
           const offset = (partNumber - 1) * partSize;
           const length = Math.min(partSize, size - offset);
-          const chunk = Buffer.allocUnsafe(length);
-          const { bytesRead } = await file.read(chunk, 0, length, offset);
-          if (bytesRead !== length) throw new Error("Could not read complete FileNext part " + partNumber + ".");
-
           let uploaded = false;
           for (let attempt = 0; attempt < 8; attempt++) {
+            let bodyStream = null;
             try {
               if (workerError) throw workerError;
               const signedUrl = await ensurePartUrl(partNumber);
+              bodyStream = createReadStream(filePath, {
+                start: offset,
+                end: offset + length - 1,
+                highWaterMark: STREAM_HIGH_WATER_MARK
+              });
               const response = await request(signedUrl, {
                 method: "PUT",
                 headers: { "Content-Length": String(length) },
-                body: chunk,
+                body: bodyStream,
                 headersTimeout: 180000,
                 bodyTimeout: 180000,
               });
@@ -211,6 +215,7 @@ export class FileNextClient {
               uploaded = true;
               break;
             } catch (error) {
+              bodyStream?.destroy();
               urls.delete(partNumber);
               const status = Number(error?.status || error?.statusCode || 0);
               const retryableStatus = !status || status === 408 || status === 409 ||
@@ -234,15 +239,11 @@ export class FileNextClient {
         }
       };
 
-      try {
-        const results = await Promise.allSettled(
-          Array.from({ length: Math.min(chunkWorkers, partCount) }, () => uploadWorker())
-        );
-        const failed = results.find(result => result.status === "rejected");
-        if (failed) throw failed.reason;
-      } finally {
-        await file.close();
-      }
+      const results = await Promise.allSettled(
+        Array.from({ length: Math.min(chunkWorkers, partCount) }, () => uploadWorker())
+      );
+      const failed = results.find(result => result.status === "rejected");
+      if (failed) throw failed.reason;
 
       const completed = await this.apiJson("/uploads/" + encodeURIComponent(uploadId) + "/complete", key, {
         body: undefined,
