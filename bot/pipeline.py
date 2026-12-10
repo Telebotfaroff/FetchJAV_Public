@@ -140,7 +140,8 @@ class FetchPipeline:
             return self._client
 
     async def _worker(self, mode: str, url: str, directory: Path,
-                      extra_env: dict[str, str] | None = None) -> dict[str, Any]:
+                      extra_env: dict[str, str] | None = None,
+                      progress_callback=None) -> dict[str, Any]:
         process = await asyncio.create_subprocess_exec(
             os.getenv("PYTHON", "python3"), "-u",
             str(self.root / "worker" / "fetchjav_task.py"),
@@ -165,6 +166,11 @@ class FetchPipeline:
                     continue
                 if event.get("event") == "error":
                     raise RuntimeError(event.get("message", "Fetch worker failed"))
+                if event.get("event") == "progress" and progress_callback is not None:
+                    try:
+                        await progress_callback(event)
+                    except Exception:
+                        log.debug("Progress notification update failed", exc_info=True)
                 if event.get("event") == "result":
                     result = event
             code = await process.wait()
