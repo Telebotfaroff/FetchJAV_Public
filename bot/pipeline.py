@@ -55,7 +55,7 @@ async def _english_title(value: str) -> str:
                 if isinstance(segment, list) and segment and segment[0]
             ).strip()
             if translated and not any(
-                "\\u3040" <= ch <= "\\u30ff" or "\\u3400" <= ch <= "\\u9fff"
+                "\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff"
                 for ch in translated
             ):
                 _title_translation_cache[title] = translated
