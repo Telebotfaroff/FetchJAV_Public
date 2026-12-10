@@ -10,5 +10,5 @@ pycryptodome>=3.21
 cloudscraper>=1.2.71
 Pillow>=10
 curl_cffi>=0.7
-# Keep the exact WZGram revision already used by the current uploader.
-git+https://github.com/rjriajul/wzgram.git@016ce19ef7136c3d8423bae26e5b3d4cd972bb44
+# Use the latest upstream WZGram revision; the older 3.1.6 build hook crashes in BotNext's isolated wheel build.
+git+https://github.com/rjriajul/wzgram.git@1ad0f39af5eba3ccaac11191271f609f72ca6fa0
