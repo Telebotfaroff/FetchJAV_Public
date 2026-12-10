@@ -354,12 +354,14 @@ class FetchPipeline:
                 # Each selected destination is attempted independently. A failure at one
                 # destination must not prevent delivery to the other destination.
                 if destination in ("telegram", "both"):
+                    message_ids: list[int] = []
+                    result["telegram_message_ids"] = message_ids
                     try:
                         self._active[job_id]["stage"] = "telegram_upload"
                         await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nPreparing Telegram upload…")
                         telegram_parts = await self._prepare_telegram_parts(video_path, assembled, job_dir)
                         total_parts = len(telegram_parts)
-                        message_ids: list[int] = []
+                        result["telegram_parts"] = total_parts
                         for part_number, part_path in enumerate(telegram_parts, start=1):
                             part_caption = caption or title
                             if total_parts > 1:
@@ -381,9 +383,11 @@ class FetchPipeline:
                             )
                             if message_id is not None:
                                 message_ids.append(message_id)
-                        result["telegram_message_ids"] = message_ids
+                                result["telegram_message_ids"] = list(message_ids)
+                                result["telegram_message_id"] = message_ids[0]
+                                result["telegram_parts"] = len(message_ids)
+                        result["telegram_message_ids"] = list(message_ids)
                         result["telegram_message_id"] = message_ids[0] if message_ids else None
-                        result["telegram_parts"] = total_parts
                         result["telegram_chat_id"] = int(dump_channel)
                         await self._save_history(
                             code=code, source=source, url=url, title=title,
@@ -392,6 +396,11 @@ class FetchPipeline:
                     except Exception as exc:
                         log.exception("Telegram delivery failed for %s", code)
                         result["telegram_error"] = str(exc)[:500]
+                        if message_ids:
+                            await self._save_history(
+                                code=code, source=source, url=url, title=title,
+                                metadata=assembled, result=result, destination=destination,
+                            )
                         delivery_errors.append("Telegram: " + str(exc)[:250])
 
                 if destination in ("filenext", "both"):
