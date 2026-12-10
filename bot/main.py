@@ -502,47 +502,60 @@ async def main() -> None:
 
 
     def settings_text() -> str:
+        destination = str(worker_settings["upload_destination"]).title()
+        quality = str(worker_settings["default_quality"]).upper()
+        dump = str(worker_settings["dump_channel"] or "Requester")
+        card = str(worker_settings["filenext_chat"] or "Off")
         return (
-            "⚙️ <b>FETCHJAV · CONTROL PANEL</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"📡 Delivery: <b>{html.escape(str(worker_settings['upload_destination']))}</b>\n"
-            f"🗂 FileNext card chat: <code>{html.escape(str(worker_settings['filenext_chat'] or 'off'))}</code>\n"
-            f"📨 Telegram dump channel: <code>{html.escape(str(worker_settings['dump_channel'] or 'requester'))}</code>\n"
-            f"🎞 Quality: <b>{html.escape(str(worker_settings['default_quality']))}</b>\n"
-            f"⬇️ Download workers: <b>{worker_settings['download_workers']}/3</b>\n"
-            f"🧩 Assembly workers: <b>{worker_settings['assembly_workers']}/3</b>\n"
-            f"⬆️ Upload workers: <b>{worker_settings['upload_workers']}/3</b>\n"
-            f"🧵 Segments/video: <b>{worker_settings['segment_workers']}/16</b>\n"
-            f"📦 FileNext chunk workers: <b>{worker_settings['filenext_chunk_workers']}/8</b>\n\n"
-            "Changes are saved to your private GitHub database and applied immediately."
+            "⚙️ <b>FETCHJAV SETTINGS</b>\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n"
+            f"📤 Delivery: <b>{html.escape(destination)}</b>\\n"
+            f"🎞 Quality: <b>{html.escape(quality)}</b>\\n"
+            f"📨 Dump chat: <code>{html.escape(dump)}</code>\\n"
+            f"🗂 FileNext chat: <code>{html.escape(card)}</code>\\n\\n"
+            "<b>Workers</b>\\n"
+            f"⬇️ Download: <b>{worker_settings['download_workers']}</b>  "
+            f"🧩 Assembly: <b>{worker_settings['assembly_workers']}</b>  "
+            f"⬆️ Upload: <b>{worker_settings['upload_workers']}</b>\\n"
+            f"🧵 Segments/video: <b>{worker_settings['segment_workers']}</b>  "
+            f"📦 FileNext chunks: <b>{worker_settings['filenext_chunk_workers']}</b>\\n\\n"
+            "Tap a short button below to change one setting. Changes save automatically."
         )
 
     def settings_markup() -> InlineKeyboardMarkup:
         rows = [
-            [InlineKeyboardButton(text=("✓ " if worker_settings["upload_destination"] == value else "") + label,
-                                  callback_data=f"cfg:upload_destination:{value}")
-             for value, label in (("telegram", "Telegram"), ("filenext", "FileNext"), ("both", "Both"))],
-            [InlineKeyboardButton(text=("✓ " if str(worker_settings["default_quality"]) == value else "") + label,
-                                  callback_data=f"cfg:default_quality:{value}")
-             for value, label in (("highest", "Best"), ("1080", "1080p"), ("720", "720p"), ("480", "480p"), ("360", "360p"))],
+            [InlineKeyboardButton(
+                text=("✓ " if worker_settings["upload_destination"] == value else "") + label,
+                callback_data=f"cfg:upload_destination:{value}"
+            ) for value, label in (("telegram", "Telegram"), ("filenext", "FileNext"), ("both", "Both"))],
+            [InlineKeyboardButton(
+                text=("✓ " if str(worker_settings["default_quality"]) == value else "") + label,
+                callback_data=f"cfg:default_quality:{value}"
+            ) for value, label in (("highest", "Best"), ("1080", "1080p"), ("720", "720p"))],
+            [InlineKeyboardButton(
+                text=("✓ " if str(worker_settings["default_quality"]) == value else "") + label,
+                callback_data=f"cfg:default_quality:{value}"
+            ) for value, label in (("480", "480p"), ("360", "360p"))],
         ]
-        for key, label, maximum in (
-            ("download_workers", "⬇️ Download", 3),
-            ("assembly_workers", "🧩 Assembly", 3),
-            ("upload_workers", "⬆️ Upload", 3),
+        for key, label, emoji in (
+            ("download_workers", "Download", "⬇️"),
+            ("assembly_workers", "Assembly", "🧩"),
+            ("upload_workers", "Upload", "⬆️"),
         ):
             rows.append([InlineKeyboardButton(
-                text=f"{label} {value}" + (" ✓" if int(worker_settings[key]) == value else ""),
+                text=f"{emoji} {value}" + (" ✓" if int(worker_settings[key]) == value else ""),
                 callback_data=f"cfg:{key}:{value}"
-            ) for value in range(1, maximum + 1)])
-        rows.append([InlineKeyboardButton(
-            text=f"🧵 Segments/video {value}" + (" ✓" if int(worker_settings["segment_workers"]) == value else ""),
-            callback_data=f"cfg:segment_workers:{value}"
-        ) for value in (2, 4, 8, 12, 16)])
-        rows.append([InlineKeyboardButton(
-            text=f"📦 FileNext chunks {value}" + (" ✓" if int(worker_settings["filenext_chunk_workers"]) == value else ""),
-            callback_data=f"cfg:filenext_chunk_workers:{value}"
-        ) for value in (1, 2, 4, 6, 8)])
+            ) for value in range(1, 4)])
+        for key, label, emoji, values in (
+            ("segment_workers", "Segments", "🧵", (2, 4, 8, 12, 16)),
+            ("filenext_chunk_workers", "FileNext", "📦", (1, 2, 4, 6, 8)),
+        ):
+            current = int(worker_settings[key])
+            for offset in range(0, len(values), 3):
+                rows.append([InlineKeyboardButton(
+                    text=f"{emoji} {value}" + (" ✓" if current == value else ""),
+                    callback_data=f"cfg:{key}:{value}"
+                ) for value in values[offset:offset + 3]])
         return InlineKeyboardMarkup(inline_keyboard=rows)
 
     @dp.message(Command("help"))
