@@ -438,7 +438,7 @@ def _get_session():
 
 
 _cffi_tls = threading.local()
-_CDN_BLOCKED_MSG = "影片 CDN（surrit.com）被 Cloudflare 阻擋，請改用 VPN/WARP 或不同網路後重試"
+_CDN_BLOCKED_MSG = "The video CDN (surrit.com) is blocked by Cloudflare. Retry using a VPN/WARP or another network."
 
 
 def _get_cffi_session():
@@ -582,15 +582,15 @@ class M3U8Crawler:
                     self._targetName = _truncate_target_name(
                         self._targetName, self._dest_folder, self._dirName)
                 if not self.silence:
-                    if self._targetName: print("檔案名稱: " + self._targetName, flush=True)
-                    if self._dest_folder: print("儲存位置: " + self._dest_folder, flush=True)
-                    if self._imageUrl: print("縮圖: " + self._imageUrl, flush=True)
+                    if self._targetName: print("File name: " + self._targetName, flush=True)
+                    if self._dest_folder: print("Save location: " + self._dest_folder, flush=True)
+                    if self._imageUrl: print("Thumbnail: " + self._imageUrl, flush=True)
 
         except Exception as exc:
             self._last_error = exc
             self._targetName = self._imageUrl = self._m3u8url = None
             try:
-                print(f"下載網址 {url} 錯誤!! ({exc})", flush=True)
+                print(f"Download URL {url} failed: {exc}", flush=True)
             except Exception:
                 pass
 
@@ -656,7 +656,7 @@ class M3U8Crawler:
         if status != 200:
             if _is_cf_block_resp(resp):
                 raise MirrorsBlockedError(_CDN_BLOCKED_MSG)
-            raise Exception(f"m3u8 取得失敗 (HTTP {status}): {url}")
+            raise Exception(f"Failed to retrieve M3U8 (HTTP {status}): {url}")
         text = resp.text or ''
         if '#EXTM3U' not in text:
             content = getattr(resp, 'content', b'') or b''
@@ -665,7 +665,7 @@ class M3U8Crawler:
                 head = head.encode('utf-8', errors='ignore')
             if _is_cf_block_resp(resp) or b'cloudflare' in head.lower():
                 raise MirrorsBlockedError(_CDN_BLOCKED_MSG)
-            raise Exception(f"m3u8 內容無效（可能被阻擋或改版）: {url}")
+            raise Exception(f"Invalid M3U8 content (the source may be blocked or changed): {url}")
         return m3u8.loads(text, uri=str(getattr(resp, 'url', url)))
 
     def _getm3u8PlayList(self, uri):
@@ -739,7 +739,7 @@ class M3U8Crawler:
                 if resp.status_code != 200 or blocked:
                     if blocked:
                         raise MirrorsBlockedError(_CDN_BLOCKED_MSG)
-                    raise Exception("AES 金鑰取得失敗")
+                    raise Exception("Failed to retrieve AES key")
                 self._key_content = resp.content
                 self._key_method = getattr(key, 'method', 'AES-128')
                 self._key_iv = getattr(key, 'iv', None)
@@ -758,7 +758,7 @@ class M3U8Crawler:
                 tsUrl = downloadurl + uri
             self._tsList.append(tsUrl)
         if not self._tsList:
-            raise Exception("m3u8 無有效片段（可能被阻擋或改版）")
+            raise Exception("M3U8 contains no valid segments (the source may be blocked or changed)")
 
         # Estimate final media size before segment downloads. Prefer exact HLS
         # byte ranges, then a small representative HEAD sample, then variant bitrate.
@@ -1043,11 +1043,11 @@ class M3U8Crawler:
                 total_done = total - remain
                 remain_time = (remain * elapsed / done_this_job) if done_this_job > 0 else 0
                 if remain_time > 60:
-                    rem_str = f"{remain_time//60:.0f}分 {remain_time%60:.0f}秒"
+                    rem_str = f"{remain_time//60:.0f}m {remain_time%60:.0f}s"
                 else:
-                    rem_str = f"{remain_time:.0f}秒"
+                    rem_str = f"{remain_time:.0f}s"
                 speed_str = f"{speed/1024:.0f} KB/s" if speed < 1024*1024 else f"{speed/1024/1024:.1f} MB/s"
-                print(f'\r下載中: {total_done}/{total} 片段 | {speed_str} | 剩餘 {rem_str}  ', end='', flush=True)
+                print(f'\rDownloading: {total_done}/{total} segments | {speed_str} | Remaining {rem_str}  ', end='', flush=True)
                 if self._progress_callback:
                     self._progress_callback(total_done, total, speed)
             return True
@@ -1059,7 +1059,7 @@ class M3U8Crawler:
         self._bytes_downloaded = 0
         total = len(self._tsList)
         self._job_total = len(self._pending_set)
-        print(f'共 {total} 片段，已完成 {total - self._job_total}，剩餘 {self._job_total}...', flush=True)
+        print(f'{total} total segments; {total - self._job_total} completed, {self._job_total} remaining...', flush=True)
 
         max_rounds = max(1, int(getattr(
             self, '_segment_retry_rounds',
@@ -1082,7 +1082,7 @@ class M3U8Crawler:
             if still_pending == 0:
                 break
             if round_num < max_rounds:
-                print(f'\n重試第 {round_num} 次，剩餘 {still_pending} 片段...', flush=True)
+                print(f'\nRetry {round_num}; {still_pending} segments remaining...', flush=True)
                 if not self._cancel_job:
                     delay = min(
                         retry_base_delay * round_num,
@@ -1095,9 +1095,9 @@ class M3U8Crawler:
         if not self._cancel_job:
             final_pending = len(self._pending_set)
             if final_pending == 0:
-                print(f'\n爬取完成！花費 {spent/60:.1f} 分鐘', flush=True)
+                print(f'\nDownload completed in {spent/60:.1f} minutes.', flush=True)
             else:
-                print(f'\n爬取結束，{final_pending} 個片段失敗', flush=True)
+                print(f'\nDownload finished with {final_pending} failed segments.', flush=True)
 
     def _prepareCrawl(self):
         self._pending_set = set()
@@ -1194,12 +1194,12 @@ class M3U8Crawler:
             elif not self._cancel_job:
                 raise DownloadIncompleteError(len(self._pending_set))
         else:
-            print("檔案已存在!!", flush=True)
+            print("File already exists.", flush=True)
 
         return not self._cancel_job
 
     def cancel_download(self, cleanup=True):
-        print("\n取消下載....", flush=True)
+        print("\nCancelling download...", flush=True)
         self._cancel_job = True
         if self._t2_executor:
             try: self._t2_executor.shutdown(wait=False, cancel_futures=True)
@@ -1215,7 +1215,7 @@ class M3U8Crawler:
             except Exception: pass
         if cleanup:
             self.cleanup_temp()
-        print("\n下載已取消", flush=True)
+        print("\nDownload cancelled.", flush=True)
 
     def begin_concurrent_download(self):
         self._t_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
