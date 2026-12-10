@@ -738,7 +738,7 @@ async def main() -> None:
             return
         if not data or data[0] not in {"r", "t", "p", "s", "a"}:
             return
-        if not is_allowed(query.message, settings):
+        if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
             await query.answer("Access denied.", show_alert=True)
             return
         parts = data.split(":")
