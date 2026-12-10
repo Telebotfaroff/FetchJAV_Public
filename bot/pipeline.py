@@ -9,6 +9,7 @@ import hashlib
 import re
 import shutil
 import tempfile
+import subprocess
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -191,6 +192,57 @@ class FetchPipeline:
             for line in chunk.decode("utf-8", "replace").splitlines():
                 log.info("[worker] %s", line)
 
+    async def _prepare_telegram_parts(self, video_path: Path, metadata: dict[str, Any],
+                                     workdir: Path) -> list[Path]:
+        # Stay comfortably below Telegram's 2,000 MiB upload ceiling.
+        max_bytes = 1900 * 1024 * 1024
+        if video_path.stat().st_size <= max_bytes:
+            return [video_path]
+
+        duration = float(metadata.get("duration") or 0)
+        if duration <= 0:
+            raise RuntimeError("Video exceeds Telegram's 2,000 MiB limit, but its duration is unavailable for safe splitting.")
+
+        try:
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception as exc:
+            raise RuntimeError("Large video needs splitting, but the FFmpeg runtime is unavailable.") from exc
+
+        parts_dir = workdir / "telegram_parts"
+        parts_dir.mkdir(parents=True, exist_ok=True)
+
+        def split_one(source: Path, source_duration: float, depth: int = 0) -> list[Path]:
+            size = source.stat().st_size
+            if size <= max_bytes:
+                return [source]
+            if depth >= 6 or source_duration < 2:
+                raise RuntimeError("Could not split this video below Telegram's 2,000 MiB limit.")
+            # Estimate duration from observed bitrate, with a 10% safety margin.
+            segment_seconds = max(1.0, source_duration * (max_bytes / size) * 0.88)
+            output_pattern = parts_dir / f"{source.stem}_d{depth}_%03d.mp4"
+            command = [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(source), "-map", "0", "-c", "copy",
+                "-f", "segment", "-segment_time", f"{segment_seconds:.3f}",
+                "-reset_timestamps", "1", "-segment_format", "mp4",
+                str(output_pattern),
+            ]
+            proc = subprocess.run(command, capture_output=True, text=True, timeout=1800)
+            if proc.returncode:
+                raise RuntimeError("FFmpeg split failed: " + (proc.stderr or "unknown error")[-500:])
+            generated = sorted(parts_dir.glob(f"{source.stem}_d{depth}_*.mp4"))
+            generated = [p for p in generated if p.is_file() and p.stat().st_size > 0]
+            if len(generated) < 2:
+                raise RuntimeError("FFmpeg could not create multiple uploadable video parts.")
+            result: list[Path] = []
+            for part in generated:
+                estimated_duration = source_duration * (part.stat().st_size / size)
+                result.extend(split_one(part, estimated_duration, depth + 1))
+            return result
+
+        return await asyncio.to_thread(split_one, video_path, duration)
+
     async def _send_telegram(self, video_path: Path, caption: str, thumbnail: str,
                              metadata: dict[str, Any], chat_id: int) -> int | None:
         client = await self._wzgram()
@@ -292,9 +344,33 @@ class FetchPipeline:
                 if destination in ("telegram", "both"):
                     self._active[job_id]["stage"] = "telegram_upload"
                     await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading to Telegram…")
-                    result["telegram_message_id"] = await self._send_telegram(
-                        video_path, caption or title, thumbnail, assembled, int(dump_channel)
-                    )
+                    telegram_parts = await self._prepare_telegram_parts(video_path, assembled, job_dir)
+                    total_parts = len(telegram_parts)
+                    message_ids: list[int] = []
+                    for part_number, part_path in enumerate(telegram_parts, start=1):
+                        part_caption = caption or title
+                        if total_parts > 1:
+                            part_caption = f"{part_caption}\n📦 Part {part_number}/{total_parts}"
+                        part_metadata = dict(assembled)
+                        if total_parts > 1:
+                            part_metadata["duration"] = max(
+                                1, int(float(assembled.get("duration") or 0) *
+                                       (part_path.stat().st_size / video_path.stat().st_size))
+                            )
+                        self._active[job_id]["stage"] = f"telegram_upload_{part_number}_of_{total_parts}"
+                        await status_message.edit_text(
+                            f"☁️ <b>{safe_title[:160]}</b>\n"
+                            f"Uploading Telegram part {part_number}/{total_parts}…"
+                        )
+                        message_id = await self._send_telegram(
+                            part_path, part_caption, thumbnail if part_number == 1 else "",
+                            part_metadata, int(dump_channel)
+                        )
+                        if message_id is not None:
+                            message_ids.append(message_id)
+                    result["telegram_message_ids"] = message_ids
+                    result["telegram_message_id"] = message_ids[0] if message_ids else None
+                    result["telegram_parts"] = total_parts
                     result["telegram_chat_id"] = int(dump_channel)
                     await self._save_history(
                         code=code, source=source, url=url, title=title,
@@ -332,7 +408,8 @@ class FetchPipeline:
             await status_message.edit_text(
                 f"✅ <b>{safe_title[:180]}</b>\n"
                 f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
-                f"📨 Telegram: <code>{result.get('telegram_message_id') or 'not selected'}</code>\n"
+                f"📨 Telegram: <code>{result.get('telegram_parts', 0) or '—'} part(s)</code> · "
+                f"IDs: <code>{', '.join(map(str, result.get('telegram_message_ids', []))) or 'not selected'}</code>\n"
                 f"🔗 FileNext: {html.escape(result.get('filenext_url') or 'not selected')}\n"
                 + ("⚠️ History sync needs retry." if result.get("history_saved") is False else "🗃 History saved.")
             )
