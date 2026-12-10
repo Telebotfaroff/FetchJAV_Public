@@ -135,8 +135,8 @@ def main():
 
         site._progress_callback = lambda current, total, speed: emit(
             "progress", current=current, total=total, speed=int(speed or 0))
-        site._phase_callback = lambda phase, current, total: emit(
-            "phase", phase=phase, current=current, total=total)
+        site._phase_callback = lambda phase, current, total, speed=0: emit(
+            "phase", phase=phase, current=current, total=total, speed=int(speed or 0))
         site._size_callback = lambda size, confidence, method: emit(
             "size", estimated_size=size, confidence=confidence, method=method)
         site._max_workers = workers
