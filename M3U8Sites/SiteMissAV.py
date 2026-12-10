@@ -9,6 +9,7 @@ except ImportError:
     _use_cffi = False
 from M3U8Sites.M3U8Crawler import *
 from bs4 import BeautifulSoup
+from translation import translate_to_english
 import site_i18n
 
 
@@ -270,6 +271,7 @@ class MissAVBrowser:
                 title_a = card.select_one('div.my-2 a, div.truncate a')
                 if title_a:
                     title_text = title_a.get_text(strip=True) or title_text
+                title_text = translate_to_english(title_text)
                 duration_span = card.select_one('span.absolute.bottom-1.right-1')
                 duration = duration_span.get_text(strip=True) if duration_span else ''
                 videos.append({'url': video_url, 'title': title_text, 'thumbnail': thumbnail, 'duration': duration})
