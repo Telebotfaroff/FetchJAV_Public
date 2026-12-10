@@ -6,6 +6,7 @@ import os
 import random
 import html
 import uuid
+import aiohttp
 from pathlib import Path
 from urllib.parse import urlparse, quote
 
@@ -58,6 +59,53 @@ def supported_video_url(raw: str) -> bool:
         parsed.scheme in ("http", "https")
         and (host == "jable.tv" or host.endswith(".jable.tv") or host in {"missav.ws", "missav.ai"})
     )
+
+
+_translation_cache: dict[str, str] = {}
+
+
+async def translate_listing_titles(entries: list[dict]) -> None:
+    """Translate CJK search titles to English without changing scraper metadata."""
+    pending = []
+    for item in entries:
+        original = str(item.get("title") or "")
+        if not original or not any("\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff" for ch in original):
+            continue
+        item.setdefault("original_title", original)
+        cached = _translation_cache.get(original)
+        if cached:
+            item["title"] = cached
+        else:
+            pending.append((item, original))
+
+    if not pending:
+        return
+
+    timeout = aiohttp.ClientTimeout(total=8, connect=4)
+    connector = aiohttp.TCPConnector(limit=4)
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        semaphore = asyncio.Semaphore(4)
+
+        async def translate_one(item: dict, original: str) -> None:
+            async with semaphore:
+                try:
+                    async with session.get(
+                        "https://translate.googleapis.com/translate_a/single",
+                        params={"client": "gtx", "sl": "auto", "tl": "en", "dt": "t", "q": original[:500]},
+                    ) as response:
+                        response.raise_for_status()
+                        payload = await response.json(content_type=None)
+                    translated = "".join(
+                        str(segment[0]) for segment in (payload[0] or [])
+                        if isinstance(segment, list) and segment and segment[0]
+                    ).strip()
+                    if translated:
+                        item["title"] = translated
+                        _translation_cache[original] = translated
+                except Exception as exc:
+                    log.warning("Could not translate search title: %s", exc)
+
+        await asyncio.gather(*(translate_one(item, original) for item, original in pending))
 
 
 async def main() -> None:
@@ -422,6 +470,7 @@ async def main() -> None:
         if not entries:
             await message.answer("No videos found for that search/listing.")
             return
+        await translate_listing_titles(entries)
         batch_id = uuid.uuid4().hex[:10]
         batch = {
             "query": query, "entries": entries, "selected": set(),
