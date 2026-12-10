@@ -662,45 +662,24 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
       if (event.event === "phase") {
         if (event.phase === "merging") {
           const percent = event.total > 0
-            ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100))) : 0;
-          await updateStatus(
-            "🧩 <b>FETCHJAV</b>  <code>ASSEMBLING MP4</code>\n" +
-            "━━━━━━━━━━━━━━━━━━━━\n" +
-            "📄 <b>" + title + "</b>\n\n" +
-            "📊 <b>Assembly</b>  <code>" + percent + "%</code>\n" +
-            "<code>" + progressBar(event.current, event.total) + "</code>\n\n" +
-            "🧩 <b>Segments</b>  <code>" + event.current.toLocaleString("en-US") +
-            " / " + event.total.toLocaleString("en-US") + "</code>\n" +
-            "🌐 <b>Source</b>  <code>" + source + "</code>\n" +
-            "━━━━━━━━━━━━━━━━━━━━\n" +
-            "<i>Download finished. Combining segments into the MP4 now…</i>");
-        } else {
-          await updateStatus(
-            "🧩 <b>FETCHJAV</b>  <code>FINALIZING MP4</code>\n" +
-            "━━━━━━━━━━━━━━━━━━━━\n" +
-            "📄 <b>" + title + "</b>\n\n" +
-            "⚙️ Remuxing and preparing the final MP4…\n" +
-            "📤 Upload will start automatically when ready.");
-        }
-        return;
-      }
-      const percent = event.total > 0
         ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100)))
         : 0;
-      const speed = event.speed > 0 ? formatBytes(event.speed) + "/s" : "Calculating…";
+      const speedBps = Math.max(0, Number(event.speed || 0));
+      const speed = speedBps > 0 ? formatBytes(speedBps) + "/s" : "Calculating…";
+      const eta = speedBps > 0 && estimatedSize > 0
+        ? formatDuration((estimatedSize * (1 - percent / 100)) / speedBps) : "Calculating…";
       await updateStatus(
-        "🎬 <b>FETCHJAV</b>  <code>DOWNLOADING</code>\n" +
+        "⬇️ <b>FETCHJAV · VIDEO DOWNLOAD</b>\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
-        "📄 <b>" + title + "</b>\n\n" +
-        "📊 <b>Progress</b>  <code>" + percent + "%</code>\n" +
-        "<code>" + progressBar(event.current, event.total) + "</code>\n" +
-        "📦 <b>Estimated size</b>  <code>" + (estimatedSize > 0 ? formatBytes(estimatedSize) : "Unknown") + "</code>\n\n" +
-        "🧩 <b>Segments</b>  <code>" + event.current.toLocaleString("en-US") +
-        " / " + event.total.toLocaleString("en-US") + "</code>\n" +
-        "⚡ <b>Speed</b>  <code>" + speed + "</code>\n" +
-        "🌐 <b>Source</b>  <code>" + source + "</code>\n" +
+        "🎬 <b>" + title + "</b>\n" +
+        "🌐 Source: <code>" + source + "</code>\n\n" +
+        "📊 <b>" + percent + "%</b>  <code>" + progressBar(event.current, event.total) + "</code>\n" +
+        "🧩 Segments: <code>" + event.current.toLocaleString("en-US") + " / " + event.total.toLocaleString("en-US") + "</code>\n" +
+        "📦 Estimated file: <code>" + (estimatedSize > 0 ? formatBytes(estimatedSize) : "Unknown") + "</code>\n" +
+        "⚡ Speed: <code>" + speed + "</code>\n" +
+        "⏱ ETA: <code>" + eta + "</code>\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
-        "<i>Downloading video segments…</i>");
+        "<i>Downloading source segments…</i>");
     }, { quality, workers: segmentWorkers });
     state.handle = handle;
     if (state.cancelled) handle.cancel();
@@ -725,11 +704,11 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         const percent = event.total > 0
           ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100))) : 0;
         await updateStatus(
-          "🧩 <b>FETCHJAV · ASSEMBLING MP4</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
-          "📄 <b>" + escapeHtml(session.result.title || "Video") + "</b>\n" +
-          "📊 Assembly: <b>" + percent + "%</b>\n" +
-          "<code>" + progressBar(event.current, event.total) + "</code>\n\n" +
-          "<i>Combining segments and remuxing the MP4…</i>");
+          "🧩 <b>FETCHJAV · FINALIZING VIDEO</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+          "🎬 <b>" + escapeHtml(session.result.title || "Video") + "</b>\n" +
+          "⚙️ FFmpeg is combining the downloaded segments.\n" +
+          "📦 Output: <code>One complete MP4 file</code>\n\n" +
+          "<i>Upload will begin automatically when validation finishes…</i>");
       }, { quality, workers: segmentWorkers });
       state.handle = handle;
       if (state.cancelled) handle.cancel();
@@ -740,12 +719,14 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     });
     state.stage = "upload";
     await updateStatus(
-      "✅ <b>DOWNLOAD & ASSEMBLY COMPLETE</b>\n\n📄 " + escapeHtml(file.title) +
-      "\n📦 " + formatBytes(file.size) +
-      "\n🎞 " + file.width + "×" + file.height +
-      "\n⏱ " + formatDuration(file.duration) +
-      (file.estimated_size > 0 ? "\n📐 Estimate: " + formatBytes(file.estimated_size) : "") +
-      "\n\n⏳ Waiting for an upload worker…");
+      "✅ <b>FETCHJAV · VIDEO READY</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+      "🎬 <b>" + escapeHtml(file.title) + "</b>\n" +
+      "📦 File size: <code>" + formatBytes(file.size) + "</code>\n" +
+      "🎞 Resolution: <code>" + file.width + "×" + file.height + "</code>\n" +
+      "⏱ Duration: <code>" + formatDuration(file.duration) + "</code>\n" +
+      "⬇️ Download: <code>" + formatDuration(file.downloadSeconds || 0) + "</code> · " +
+      "🧩 Assembly: <code>" + formatDuration(file.assemblySeconds || 0) + "</code>\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n⏳ Waiting for an upload worker…");
     console.log("[FetchJAV] Upload queued. Active: " + uploadQueue.pending + ", waiting: " + uploadQueue.size);
     await uploadQueue.add(async () => {
       console.log("[FetchJAV] Upload worker picked up: " + file.path);
@@ -795,7 +776,13 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
             const part = telegramParts[partIndex];
             const partLabel = telegramParts.length > 1 ? " · Part " + (partIndex + 1) + "/" + telegramParts.length : "";
             const partFileName = escapeHtml(String(part.path).split(/[\\/]/).pop() || "video.mp4");
-            await updateStatus("📤 <b>FETCHJAV</b>  <code>TELEGRAM UPLOAD" + partLabel + "</code>\n━━━━━━━━━━━━━━━━━━━━\n📁 <code>" + partFileName + "</code>\n📦 Size: <b>" + formatBytes(part.size) + "</b>\n\n⏳ Preparing MTProto transfer…");
+            await updateStatus(
+              "📤 <b>FETCHJAV · TELEGRAM UPLOAD</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+              "🎬 <b>" + escapeHtml(file.title) + "</b>\n" +
+              "📁 Part: <code>" + (partIndex + 1) + "/" + telegramParts.length + "</code>\n" +
+              "📦 Part size: <code>" + formatBytes(part.size) + "</code>\n" +
+              "🎯 Destination: <code>" + escapeHtml(String(telegramDestination)) + "</code>\n" +
+              "━━━━━━━━━━━━━━━━━━━━\n⏳ Connecting to MTProto…");
             let lastUpdate = Date.now(), lastBytes = 0, lastAt = lastUpdate;
             const sent = await uploader.upload({
               chatId: telegramDestination,
@@ -814,7 +801,17 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
                 const actualTotal = total || part.size;
                 const percent = actualTotal > 0 ? Math.max(0, Math.min(100, Math.floor(current / actualTotal * 100))) : 0;
                 const eta = speed > 0 ? formatDuration((actualTotal - current) / speed) : "Calculating…";
-                await updateStatus("📤 <b>FETCHJAV</b>  <code>TELEGRAM UPLOADING" + partLabel + "</code>\n━━━━━━━━━━━━━━━━━━━━\n📁 <code>" + partFileName + "</code>\n📊 <b>Progress</b>  <code>" + percent + "%</code>\n<code>" + progressBar(current, actualTotal) + "</code>\n\n📦 <b>Transferred</b>  <code>" + formatBytes(current) + " / " + formatBytes(actualTotal) + "</code>\n⚡ <b>Speed</b>  <code>" + formatBytes(speed) + "/s</code>\n⏱ <b>ETA</b>  <code>" + eta + "</code>\n━━━━━━━━━━━━━━━━━━━━\n<i>Uploading via WZGram MTProto…</i>");
+                await updateStatus(
+                  "📤 <b>FETCHJAV · TELEGRAM TRANSFER</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+                  "🎬 <b>" + escapeHtml(file.title) + "</b>\n" +
+                  "📁 Part: <code>" + (partIndex + 1) + "/" + telegramParts.length + "</code> · " +
+                  "<code>" + escapeHtml(partFileName) + "</code>\n\n" +
+                  "📊 <b>" + percent + "%</b>  <code>" + progressBar(current, actualTotal) + "</code>\n" +
+                  "📦 Sent: <code>" + formatBytes(current) + " / " + formatBytes(actualTotal) + "</code>\n" +
+                  "⚡ Speed: <code>" + formatBytes(speed) + "/s</code>\n" +
+                  "⏱ ETA: <code>" + eta + "</code>\n" +
+                  "🎯 To: <code>" + escapeHtml(String(telegramDestination)) + "</code>\n" +
+                  "━━━━━━━━━━━━━━━━━━━━\n<i>WZGram · MTProto upload</i>");
                 lastBytes = current; lastAt = now;
               }
             });
@@ -831,6 +828,8 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
               "📦 " + formatBytes(file.size) + " · Original file" + "\n\n" +
               "⏳ Uploading the complete video to FileNext…");
             let lastFileNextProgressAt = Date.now();
+            let lastFileNextBytes = 0;
+            let lastFileNextSampleAt = lastFileNextProgressAt;
             const fileNextStartedAt = Date.now();
             const result = await fileNext.uploadFile(file.path, {
               fileName: file.title + ".mp4",
@@ -840,16 +839,22 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
                 if (sent < total && now - lastFileNextProgressAt < 4000) return;
                 lastFileNextProgressAt = now;
                 if (sent >= total) return;
-                const elapsed = Math.max(0.5, (now - fileNextStartedAt) / 1000);
-                const speed = sent / elapsed;
+                const elapsed = Math.max(0.25, (now - lastFileNextSampleAt) / 1000);
+                const speed = Math.max(0, (sent - lastFileNextBytes) / elapsed);
                 const eta = speed > 0 ? (total - sent) / speed : 0;
+                const percent = total > 0 ? Math.max(0, Math.min(100, Math.floor(sent / total * 100))) : 0;
+                lastFileNextBytes = sent;
+                lastFileNextSampleAt = now;
                 void updateStatus(
-                  "☁️ <b>FETCHJAV</b>  <code>FILENEXT UPLOAD</code>\n" +
+                  "☁️ <b>FETCHJAV · FILENEXT TRANSFER</b>\n" +
                   "━━━━━━━━━━━━━━━━━━━━\n" +
-                  "📄 <b>" + escapeHtml(file.title) + "</b>\n" +
-                  "📦 <code>" + formatBytes(sent) + " / " + formatBytes(total) + "</code>\n" +
-                  "📊 <code>" + progressBar(sent, total) + "</code>\n" +
-                  "⚡ <b>" + formatBytes(speed) + "/s</b> · ETA <b>" + formatDuration(eta) + "</b>"
+                  "🎬 <b>" + escapeHtml(file.title) + "</b>\n" +
+                  "📊 <b>" + percent + "%</b>  <code>" + progressBar(sent, total) + "</code>\n" +
+                  "📦 Sent: <code>" + formatBytes(sent) + " / " + formatBytes(total) + "</code>\n" +
+                  "⚡ Speed: <code>" + formatBytes(speed) + "/s</code>\n" +
+                  "⏱ ETA: <code>" + formatDuration(eta) + "</code>\n" +
+                  "🎯 Destination: <code>FileNext</code>\n" +
+                  "━━━━━━━━━━━━━━━━━━━━\n<i>Uploading original MP4 in parallel chunks…</i>"
                 ).catch(() => {});
               }
             });
@@ -908,9 +913,13 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           "📄 " + escapeHtml(file.title) + "\n" +
           "🎯 Destination: <b>" + (doTelegram && doFileNext ? "Telegram + FileNext" : doTelegram ? "Telegram" : "FileNext") + "</b>\n" +
           "📦 " + formatBytes(file.size) + (telegramParts.length > 1 ? " · " + telegramParts.length + " Telegram parts" : "") + "\n" +
-          (doTelegram ? "📨 Telegram messages: <code>" + escapeHtml(sentMessages.map(x => x ?? "sent").join(", ")) + "</code>\n" : "") +
-          (doFileNext ? "🔗 FileNext links: <b>" + fileNextResults.length + "</b>\n" : "") +
-          "⏱ Total: " + formatDuration((Date.now() - uploadStarted) / 1000) + "\n\n🧹 Temporary files removed.");
+          (doTelegram ? "📨 Telegram parts sent: <b>" + sentMessages.length + "</b>\n" : "") +
+          (doFileNext ? "🔗 FileNext links created: <b>" + fileNextResults.length + "</b>\n" : "") +
+          "⬇️ Download: <code>" + formatDuration(file.downloadSeconds || 0) + "</code>\n" +
+          "🧩 Assembly: <code>" + formatDuration(file.assemblySeconds || 0) + "</code>\n" +
+          "⬆️ Upload: <code>" + formatDuration((Date.now() - uploadStarted) / 1000) + "</code>\n" +
+          "⏱ Total: <b>" + formatDuration((Date.now() - file.startedAt) / 1000) + "</b>\n" +
+          "━━━━━━━━━━━━━━━━━━━━\n🧹 Temporary files removed.");
       } catch (error) {
         console.error("[FetchJAV] Delivery failed:", error);
         const diagnosticDir = resolve(process.env.LOG_DIR || "./logs");
