@@ -490,7 +490,32 @@ class FetchPipeline:
                         card_chat = chat_id if not configured_card_chat or str(configured_card_chat).lower() == "off" else int(configured_card_chat)
                         self._active[job_id]["stage"] = "filenext_upload"
                         await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nUploading original video to FileNext…")
-                        uploaded = await self.file_next.upload(str(video_path))
+                        filenext_started = time.monotonic()
+                        filenext_last_update = 0.0
+                        filenext_last_bytes = 0
+                        filenext_last_sample = filenext_started
+
+                        async def filenext_progress(current: int, total: int) -> None:
+                            nonlocal filenext_last_update, filenext_last_bytes, filenext_last_sample
+                            now = time.monotonic()
+                            if now - filenext_last_update < 3 and current < total:
+                                return
+                            elapsed = max(0.001, now - filenext_last_sample)
+                            speed = max(0.0, (current - filenext_last_bytes) / elapsed)
+                            line = self._progress_line(current, total, speed)
+                            try:
+                                await status_message.edit_text(
+                                    f"☁️ <b>{safe_title[:150]}</b>\nFileNext upload · {line}"
+                                )
+                            except Exception:
+                                log.debug("FileNext progress edit failed", exc_info=True)
+                            filenext_last_update = now
+                            filenext_last_bytes = current
+                            filenext_last_sample = now
+
+                        uploaded = await self.file_next.upload(
+                            str(video_path), progress_callback=filenext_progress
+                        )
                         share_url = uploaded["share_url"]
                         result["filenext_url"] = share_url
                         result["filenext_file_id"] = uploaded.get("file_id")
