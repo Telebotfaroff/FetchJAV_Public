@@ -896,7 +896,7 @@ class M3U8Crawler:
                     seg = self._seg_savename(idx)
                     if not os.path.exists(seg):
                         if not self._cancel_job:
-                            print(f"\n片段 {idx} 遺失, 合成失敗!!!", flush=True)
+                            print(f"Segment {idx} is missing; MP4 assembly failed.", flush=True)
                         return 0
                     with open(seg, 'rb') as f:
                         shutil.copyfileobj(f, out, 8 * 1024 * 1024)
@@ -908,12 +908,7 @@ class M3U8Crawler:
                             phase_callback('merging', completed, n)
                         except Exception:
                             pass
-                    # Keep Colab logs readable: report at most ~100 checkpoints,
-                    # rather than printing once for every tiny transport segment.
-                    checkpoint = max(1, n // 100)
-                    if completed == n or completed % checkpoint == 0:
-                        print(f'\r[FetchJAV] Assembling MP4: {completed}/{n} segments', end="", flush=True)
-            print()
+                    # Progress is emitted as structured events; avoid duplicate console output.
             if self._cancel_job:
                 return 0
 
@@ -945,7 +940,7 @@ class M3U8Crawler:
                 except OSError: pass
 
         spent_time = time.time() - start_time
-        print(f'\n合成完成，花費 {spent_time:.1f} 秒', flush=True)
+        print(f'MP4 assembly completed in {spent_time:.1f} seconds.', flush=True)
         self._deleteMp4Chunks()
         if self._temp_folder != self._dest_folder:
             try: os.removedirs(self._temp_folder)
