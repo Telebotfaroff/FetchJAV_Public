@@ -8,7 +8,7 @@ import { runFetchJav } from "./services/fetchjav.js";
 import { WzgramUploader } from "./services/wzgram.js";
 import { GitHubStore, identifyVideo } from "./services/github-store.js";
 import { applyPrivateConfig } from "./services/config.js";
-import { splitForTelegram } from "./services/splitter.js";
+import { splitForTelegram, TELEGRAM_SAFE_PART_BYTES } from "./services/splitter.js";
 import { FileNextClient } from "./services/filenext.js";
 
 const store = new GitHubStore();
@@ -81,7 +81,7 @@ function formatBytes(value = 0) {
   if (!value) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let n = value, i = 0;
-  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
   return n.toFixed(i > 1 ? 2 : 1) + " " + units[i];
 }
 function formatDuration(seconds = 0) {
@@ -653,7 +653,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           "📄 <b>" + title + "</b>\n" +
           "📦 Estimated size: <b>" + (estimatedSize > 0 ? formatBytes(estimatedSize) : "Unknown") + "</b>\n" +
           "🎯 Confidence: <b>" + escapeHtml(sizeConfidence) + "</b>\n" +
-          (estimatedSize > 1_950_000_000 ? "✂️ Telegram splitting will likely be required\n" : "") +
+          (estimatedSize > TELEGRAM_SAFE_PART_BYTES ? "✂️ Telegram splitting will likely be required\n" : "") +
           "━━━━━━━━━━━━━━━━━━━━\n<i>Preparing video segments…</i>");
         return;
       }
@@ -783,7 +783,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
               "📄 <b>" + escapeHtml(file.title) + "</b>\n" +
               "📦 Original size: <b>" + formatBytes(file.size) + "</b>\n" +
               "🧩 Parts created: <b>" + telegramParts.length + "</b>\n" +
-              "📏 Maximum part size: <b>" + formatBytes(1_950_000_000) + "</b>\n" +
+              "📏 Maximum part size: <b>" + formatBytes(TELEGRAM_SAFE_PART_BYTES) + "</b>\n" +
               "🎯 Destination: <b>" + destinationLabel + "</b>\n" +
               "━━━━━━━━━━━━━━━━━━━━\n<i>Uploading all parts in order…</i>";
             // A separate Telegram message makes the split event visible even
