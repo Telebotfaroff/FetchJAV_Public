@@ -47,7 +47,7 @@ class FileNextClient:
                 raise FileNextError(data.get("error") or data.get("message") or f"FileNext HTTP {response.status}")
             return data
 
-    async def upload(self, file_path: str) -> dict:
+    async def upload(self, file_path: str, progress_callback=None) -> dict:
         path = Path(file_path)
         size = path.stat().st_size
         if size <= 0:
@@ -78,7 +78,7 @@ class FileNextClient:
                         if not data.get("file_id") or not data.get("share_url"):
                             raise FileNextError("FileNext did not return a file ID and share URL")
                         return data
-                    return await self._chunked(session, path, key, name, mime, size)
+                    return await self._chunked(session, path, key, name, mime, size, progress_callback)
             except FileNextError as exc:
                 last_error = exc
                 if any(code in str(exc).lower() for code in ("401", "403", "429")):
@@ -86,7 +86,7 @@ class FileNextClient:
                 raise
         raise last_error or FileNextError("All FileNext API keys failed")
 
-    async def _chunked(self, session, path, key, name, mime, size):
+    async def _chunked(self, session, path, key, name, mime, size, progress_callback=None):
         started = await self._json(session, "/uploads", key,
                                    payload={"name": name, "size": size, "mime": mime})
         upload_id = started.get("upload_id")
@@ -139,6 +139,14 @@ class FileNextClient:
                             await response.read()
                         async with lock:
                             sent += length
+                            sent_now = sent
+                        if progress_callback is not None:
+                            try:
+                                update = progress_callback(sent_now, size)
+                                if asyncio.iscoroutine(update):
+                                    await update
+                            except Exception:
+                                pass
                         last = None
                         break
                     except Exception as exc:
