@@ -74,6 +74,7 @@ async def main() -> None:
     dp = Dispatcher()
     pipeline = FetchPipeline(settings, worker_settings, bot, store)
     preview_sessions: dict[str, dict] = {}
+    pending_file_next_keys: set[int] = set()
 
     async def inspect_video(message: Message, url: str) -> None:
         status = await message.answer("🔎 <b>FETCHJAV</b>\nInspecting video page and available qualities…")
@@ -151,6 +152,37 @@ async def main() -> None:
         except Exception as exc:
             log.exception("Video inspection failed: %s", url)
             await safe_edit_text(status, "❌ <b>Link inspection failed</b>\n<code>" + html.escape(str(exc)[:600]) + "</code>")
+
+    @dp.message(F.text & ~F.text.startswith("/"))
+    async def text_router(message: Message) -> None:
+        if not is_allowed(message, settings):
+            return
+        raw = (message.text or "").strip()
+        if message.from_user and message.from_user.id in pending_file_next_keys:
+            pending_file_next_keys.discard(message.from_user.id)
+            keys = [value.strip() for value in raw.replace(";", ",").replace("\n", ",").split(",") if value.strip()]
+            if not keys or any(len(key) > 512 or any(ch.isspace() for ch in key) for key in keys):
+                await message.answer("❌ Invalid API key format. Open /settings → FileNext and try again.")
+                return
+            try:
+                count = await store.save_file_next_keys("\n".join(keys))
+                pipeline.file_next.set_keys("\n".join(keys))
+                os.environ["FILENEXT_API_KEYS"] = ",".join(keys)
+                os.environ.pop("FILENEXT_API_KEY", None)
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                await message.answer(
+                    f"✅ <b>FileNext API keys saved securely.</b>\n\n🔑 Active keys: <b>{count}</b>",
+                    parse_mode="HTML"
+                )
+            except Exception:
+                log.exception("Could not save FileNext API keys")
+                await message.answer("❌ Could not save FileNext API keys. Check private database write permission.")
+            return
+        if supported_video_url(raw):
+            await inspect_video(message, raw)
 
     @dp.message(Command("start"))
     async def start(message: Message) -> None:
@@ -478,6 +510,20 @@ async def main() -> None:
     @dp.callback_query()
     async def listing_callbacks(query: CallbackQuery) -> None:
         data = query.data or ""
+        if data == "fkeys:set":
+            if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
+                await query.answer("Access denied.", show_alert=True)
+                return
+            pending_file_next_keys.add(query.from_user.id)
+            await query.answer()
+            await query.message.answer(
+                "🔐 <b>Set FileNext API keys</b>\n\n"
+                "Send one API key, or multiple keys separated by commas or new lines.\n"
+                "They will be saved to your private GitHub database and will not be displayed again.\n\n"
+                "Send /cancel to abort. Your key message will be deleted after processing.",
+                parse_mode="HTML"
+            )
+            return
         if data.startswith("pvq:") or data.startswith("pvd:"):
             if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
                 await query.answer("Access denied.", show_alert=True)
@@ -677,6 +723,7 @@ async def main() -> None:
         "quality": "🎞 Quality",
         "workers": "⚙️ Workers",
         "channels": "📡 Channels",
+        "filenext": "☁️ FileNext",
     }
 
     def settings_text(category: str = "home") -> str:
@@ -706,6 +753,14 @@ async def main() -> None:
                 f"📦 FileNext chunk workers: <b>{worker_settings['filenext_chunk_workers']}/8</b>",
                 "", "Tap a number to change that worker limit.",
             ])
+        elif category == "filenext":
+            lines.extend([
+                "<b>☁️ FILENEXT DELIVERY</b>", "",
+                f"🔐 API keys configured: <b>{len(pipeline.file_next.keys)}</b>",
+                f"⚡ Chunk workers: <b>{worker_settings['filenext_chunk_workers']}/8</b>",
+                f"💬 Link-card chat: <code>{html.escape(str(worker_settings['filenext_chat'] or 'Requester'))}</code>",
+                "", "API keys are stored in your private GitHub database and are never shown here.",
+            ])
         elif category == "channels":
             dump = str(worker_settings["dump_channel"] or "Requester")
             card = str(worker_settings["filenext_chat"] or "Off")
@@ -730,6 +785,8 @@ async def main() -> None:
                 text=("✓ " if worker_settings["upload_destination"] == value else "") + label,
                 callback_data=f"cfg:upload_destination:{value}"
             ) for value, label in (("telegram", "Telegram"), ("filenext", "FileNext"), ("both", "Both"))]]
+        elif category == "filenext":
+            rows = [[InlineKeyboardButton(text="🔑 Set / replace API keys", callback_data="fkeys:set")]]
         elif category == "quality":
             rows = [
                 [InlineKeyboardButton(
@@ -863,6 +920,8 @@ async def main() -> None:
 
     @dp.message(Command("cancel"))
     async def cancel_command(message: Message) -> None:
+        if message.from_user:
+            pending_file_next_keys.discard(message.from_user.id)
         if not is_allowed(message, settings):
             await message.answer("Access denied.")
             return
