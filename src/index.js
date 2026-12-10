@@ -53,6 +53,7 @@ const listingBatches = new Map();
 const pendingListingCounts = new Map();
 const pendingMissavSearches = new Set();
 const pendingFileNextMode = new Set();
+const pendingFileNextSearches = new Set();
 const pendingDumpChannels = new Set();
 const pendingFileNextChats = new Set();
 const pendingFileNextKeys = new Set();
@@ -1254,10 +1255,12 @@ bot.callbackQuery("filenextchat:set", async ctx => {
   await ctx.answerCallbackQuery();
   await ctx.reply("💬 Send the Telegram chat ID for FileNext link cards, or send <code>off</code> to use the chat where you requested the download. For a channel, the bot must be an administrator with posting permission.", { parse_mode: "HTML" });
 });
-bot.callbackQuery("filenextmode:open",async ctx=>{if(!allowed(ctx))return ctx.answerCallbackQuery({text:"Access denied."});await ctx.answerCallbackQuery();await ctx.reply(fileNextModeText(),{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("▶️ Start","filenextmode:start").text("⚙️ Settings","settings:filenextmode")});});
+bot.callbackQuery("filenextmode:open",async ctx=>{if(!allowed(ctx))return ctx.answerCallbackQuery({text:"Access denied."});await ctx.answerCallbackQuery();await ctx.reply(fileNextModeText(),{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("▶️ Start","filenextmode:start").text("🔎 Search","filenextmode:search").row().text("⚙️ Settings","settings:filenextmode")});});
+bot.callbackQuery("filenextmode:search",async ctx=>{if(!allowed(ctx))return ctx.answerCallbackQuery({text:"Access denied."});pendingFileNextSearches.add(String(ctx.from.id));await ctx.answerCallbackQuery();await ctx.reply("🔎 <b>FILENEXT MODE · MISSAV SEARCH</b>\\n\\nSend a video code (for example <code>ABF-389</code>) or a code prefix (for example <code>ABF</code>). Results will use FileNext Mode history and delivery.",{parse_mode:"HTML"});});
 bot.callbackQuery("filenextmode:start",async ctx=>{if(!allowed(ctx))return ctx.answerCallbackQuery({text:"Access denied."});pendingFileNextMode.add(String(ctx.from.id));await ctx.answerCallbackQuery();await ctx.reply("☁️ <b>FileNext Mode</b>\nSend a video URL or MissAV listing URL. Listing results support bulk selection.",{parse_mode:"HTML"});});
 bot.callbackQuery(/^fnworkers:(download|upload):(\d+)$/,async ctx=>{if(!allowed(ctx))return ctx.answerCallbackQuery({text:"Access denied."});const [,type,raw]=ctx.callbackQuery.data.match(/^fnworkers:(download|upload):(\d+)$/);const v=Number(raw);if(!Number.isInteger(v)||v<1||v>5)return ctx.answerCallbackQuery({text:"Choose 1–5.",show_alert:true});const q=type==="download"?fileNextModeDownloadQueue:fileNextModeUploadQueue,old=q.concurrency;q.concurrency=v;await ctx.answerCallbackQuery({text:"Saving…"});try{await fileNextModeStore.saveSettings({download_workers:fileNextModeDownloadQueue.concurrency,assembly_workers:fileNextModeAssemblyQueue.concurrency,upload_workers:fileNextModeUploadQueue.concurrency,segment_workers:fileNextModeSegmentWorkers,default_quality:fileNextModeQuality});await safeEdit(ctx,ctx.callbackQuery.message.message_id,fileNextModeSettingsText(),{reply_markup:fileNextModeSettingsKeyboard()});}catch(e){q.concurrency=old;await ctx.reply("Save failed: "+String(e.message).slice(0,250));}});
 bot.command("fn",async ctx=>{if(!allowed(ctx))return ctx.reply("Access denied.");const url=String(ctx.match||"").trim();if(!url){pendingFileNextMode.add(String(ctx.from.id));return ctx.reply("Send a video URL or MissAV listing URL for FileNext Mode.");}if(!supportedUrl(url))return ctx.reply("Send a supported JableTV or MissAV URL.");return inspectUrl(ctx,url,"filenext");});
+bot.command("fnsearch",async ctx=>{if(!allowed(ctx))return ctx.reply("Access denied.");const query=String(ctx.match||"").trim();if(query)return startMissavSearch(ctx,query,"filenext");pendingFileNextSearches.add(String(ctx.from.id));return ctx.reply("Send a MissAV video code (ABF-389) or prefix (ABF) to search in FileNext Mode.");});
 bot.command("settings", async ctx => {
   if (!allowed(ctx)) return;
   await ctx.reply(settingsHomeText(), { parse_mode: "HTML", reply_markup: settingsHomeKeyboard() });
@@ -1644,6 +1647,7 @@ bot.callbackQuery(/^download:/, async ctx => {
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
   if(pendingFileNextMode.has(String(ctx.from.id))){pendingFileNextMode.delete(String(ctx.from.id));return inspectUrl(ctx,ctx.message.text.trim(),"filenext");}
+  if (pendingFileNextSearches.has(String(ctx.from.id))) { pendingFileNextSearches.delete(String(ctx.from.id)); return startMissavSearch(ctx,ctx.message.text,"filenext"); }
   if (pendingMissavSearches.has(String(ctx.from.id))) {
     pendingMissavSearches.delete(String(ctx.from.id));
     return startMissavSearch(ctx, ctx.message.text);
@@ -1753,6 +1757,7 @@ await bot.api.setMyCommands([
   { command: "start", description: "Open FetchJAV" },
   { command: "search", description: "Search MissAV by video code or prefix" },
   { command: "fn", description: "Start separate FileNext mode" },
+  { command: "fnsearch", description: "Search MissAV for FileNext Mode" },
   { command: "help", description: "Show help" },
   { command: "status", description: "Queue status" },
   { command: "settings", description: "Configure workers and dump channel" },
