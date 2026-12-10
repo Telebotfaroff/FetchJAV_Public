@@ -661,7 +661,22 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
       lastUpdate = now;
       if (event.event === "phase") {
         if (event.phase === "merging") {
-          const percent = event.total > 0
+          await updateStatus(
+            "🧩 <b>FETCHJAV · ASSEMBLING MP4</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+            "🎬 <b>" + title + "</b>\n" +
+            "🧩 Segments: <code>" + Number(event.total || 0).toLocaleString("en-US") + "</code>\n" +
+            "⚙️ FFmpeg is combining the downloaded segments…\n" +
+            "📦 Output: <code>One complete MP4 file</code>");
+        } else {
+          await updateStatus(
+            "🧩 <b>FETCHJAV · FINALIZING VIDEO</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+            "🎬 <b>" + title + "</b>\n" +
+            "⚙️ Validating and preparing the final MP4…\n" +
+            "📤 Upload will start automatically when ready.");
+        }
+        return;
+      }
+      const percent = event.total > 0
         ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100)))
         : 0;
       const speedBps = Math.max(0, Number(event.speed || 0));
