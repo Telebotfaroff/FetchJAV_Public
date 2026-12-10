@@ -409,6 +409,23 @@ class FetchPipeline:
                 if not video_path.is_file() or video_path.stat().st_size <= 0:
                     raise RuntimeError("Assembly did not produce a valid video file")
 
+                # The inspect worker and assemble worker each create a site instance.
+                # Prefer the final worker's thumbnail path, then fall back to inspect.
+                thumbnail = str(assembled.get("thumbnail") or thumbnail or "")
+                thumbnail_path = Path(thumbnail).expanduser() if thumbnail else None
+                if thumbnail_path is not None and not thumbnail_path.is_absolute():
+                    thumbnail_path = (job_dir / thumbnail_path).resolve()
+                if thumbnail_path is None or not thumbnail_path.is_file():
+                    thumbnail_path = None
+                    # Some site adapters return a relative path or use a generated
+                    # image filename. Find an actual image inside this job directory.
+                    for candidate in sorted(job_dir.rglob("*")):
+                        if (candidate.is_file() and candidate.suffix.lower() in
+                                {".jpg", ".jpeg", ".png", ".webp"}):
+                            thumbnail_path = candidate
+                            break
+                thumbnail = str(thumbnail_path) if thumbnail_path else ""
+
             result: dict[str, Any] = {"title": title, "path": str(video_path)}
             async with self.upload_slots:
                 destination = str(self.worker_settings.get("upload_destination", "telegram")).lower()
@@ -536,11 +553,21 @@ class FetchPipeline:
                             InlineKeyboardButton(text="▶️ Watch on FileNext", url=share_url)
                         ]])
                         if thumbnail and Path(thumbnail).is_file():
-                            sent_card = await self.bot.send_photo(
-                                int(card_chat), FSInputFile(thumbnail), caption=card,
-                                parse_mode="HTML", reply_markup=card_markup
-                            )
+                            try:
+                                sent_card = await self.bot.send_photo(
+                                    int(card_chat), FSInputFile(thumbnail), caption=card,
+                                    parse_mode="HTML", reply_markup=card_markup
+                                )
+                            except Exception:
+                                # A bad/unsupported image must not prevent the FileNext
+                                # link card from being posted.
+                                log.warning("FileNext thumbnail post failed; sending link card without photo", exc_info=True)
+                                sent_card = await self.bot.send_message(
+                                    int(card_chat), card, disable_web_page_preview=False,
+                                    reply_markup=card_markup
+                                )
                         else:
+                            log.warning("No local thumbnail file found for FileNext card: %s", thumbnail or "(empty)")
                             sent_card = await self.bot.send_message(
                                 int(card_chat), card, disable_web_page_preview=False,
                                 reply_markup=card_markup
