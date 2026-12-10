@@ -28,7 +28,7 @@ async def _english_title(value: str) -> str:
     """Translate CJK titles for user-facing messages while retaining source metadata."""
     title = str(value or "").strip()
     if not title or not any(
-        "\\u3040" <= ch <= "\\u30ff" or "\\u3400" <= ch <= "\\u9fff"
+        "\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff"
         for ch in title
     ):
         return title
