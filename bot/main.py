@@ -15,7 +15,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command
 from aiogram import F
-from aiogram.types import BotCommand, Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import BotCommand, Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
 
 from bot.config import Settings, apply_private_config
 from bot.pipeline import FetchPipeline
@@ -73,6 +73,84 @@ async def main() -> None:
     )
     dp = Dispatcher()
     pipeline = FetchPipeline(settings, worker_settings, bot, store)
+    preview_sessions: dict[str, dict] = {}
+
+    async def inspect_video(message: Message, url: str) -> None:
+        status = await message.answer("🔎 <b>FETCHJAV</b>\nInspecting video page and available qualities…")
+        try:
+            info = await pipeline._worker("inspect", url, Path(settings.download_dir))
+            code, source = pipeline._identity(url)
+            previous = await store.find_existing(code, url)
+            if previous:
+                await safe_edit_text(
+                    status,
+                    "♻️ <b>Already in upload history</b>\n"
+                    + html.escape(str(previous.get("title") or info.get("title") or code))
+                    + "\n🆔 <code>" + html.escape(code) + "</code>"
+                    + "\n📅 " + html.escape(str(previous.get("uploaded_at") or "Previously uploaded"))
+                )
+                return
+            session_id = uuid.uuid4().hex[:10]
+            options = info.get("quality_options") or [{"value": "highest", "label": "Best available"}]
+            normalized = []
+            for option in options:
+                if isinstance(option, dict):
+                    value = str(option.get("value") or "highest")
+                    label = str(option.get("label") or value)
+                    if value in {"highest", "1080", "720", "480", "360"}:
+                        normalized.append((value, label))
+            if not normalized:
+                normalized = [("highest", "Best available")]
+            default_quality = str(worker_settings.get("default_quality", "highest"))
+            if default_quality not in {value for value, _ in normalized}:
+                default_quality = "highest"
+            preview_sessions[session_id] = {
+                "user_id": message.from_user.id if message.from_user else 0,
+                "chat_id": message.chat.id, "url": url, "info": info,
+                "quality": default_quality, "options": normalized,
+            }
+            while len(preview_sessions) > 40:
+                preview_sessions.pop(next(iter(preview_sessions)))
+            title = html.escape(str(info.get("title") or "FetchJAV video")[:180])
+            duration = int(info.get("duration") or 0)
+            size = int(info.get("estimated_size") or 0)
+            selected_label = next((label for value, label in normalized if value == default_quality), "Best available")
+            caption = (
+                "🎬 <b>" + title + "</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                "🆔 <code>" + html.escape(code or "Video") + "</code>\n"
+                "🌐 " + html.escape(str(info.get("site") or source)) + "\n"
+                "🎞 Quality: <b>" + html.escape(selected_label) + "</b>\n"
+                + (f"⏱ Duration: <b>{duration // 60:02d}:{duration % 60:02d}</b>\n" if duration else "")
+                + (f"📦 Estimated size: <b>{size / (1024 * 1024):.1f} MB</b>\n" if size else "")
+                + "\n<i>Choose quality, then tap Download.</i>"
+            )
+            rows = []
+            quality_row = []
+            for value, label in normalized[:5]:
+                prefix = "✓ " if value == default_quality else ""
+                quality_row.append(InlineKeyboardButton(
+                    text=prefix + label[:18], callback_data=f"pvq:{session_id}:{value}"
+                ))
+                if len(quality_row) == 3:
+                    rows.append(quality_row)
+                    quality_row = []
+            if quality_row:
+                rows.append(quality_row)
+            rows.append([
+                InlineKeyboardButton(text="⬇️ Download", callback_data=f"pvd:{session_id}"),
+                InlineKeyboardButton(text="🌐 Open source", url=url),
+            ])
+            markup = InlineKeyboardMarkup(inline_keyboard=rows)
+            thumb = str(info.get("thumbnail") or "")
+            await status.delete()
+            if thumb and Path(thumb).is_file():
+                await message.answer_photo(FSInputFile(thumb), caption=caption,
+                                           parse_mode="HTML", reply_markup=markup)
+            else:
+                await message.answer(caption, parse_mode="HTML", reply_markup=markup)
+        except Exception as exc:
+            log.exception("Video inspection failed: %s", url)
+            await safe_edit_text(status, "❌ <b>Link inspection failed</b>\n<code>" + html.escape(str(exc)[:600]) + "</code>")
 
     @dp.message(Command("start"))
     async def start(message: Message) -> None:
@@ -103,22 +181,7 @@ async def main() -> None:
         if not supported_video_url(url):
             await message.answer("Unsupported URL. Supported sources: JableTV and MissAV.")
             return
-        status_message = await message.answer(
-            "⏳ <b>FETCHJAV</b>\nAdding job to queue…"
-        )
-
-        async def run_job() -> None:
-            try:
-                await pipeline.fetch_and_deliver(
-                    url=url,
-                    chat_id=message.chat.id,
-                    status_message=status_message,
-                )
-            except Exception as exc:
-                log.exception("Background fetch job failed: %s", url)
-                await safe_edit_text(status_message, "❌ <b>FetchJAV failed</b>\n<code>" + html.escape(str(exc)[:500]) + "</code>")
-
-        asyncio.create_task(run_job())
+        await inspect_video(message, url)
 
 
 
@@ -405,6 +468,75 @@ async def main() -> None:
 
     @dp.callback_query()
     async def listing_callbacks(query: CallbackQuery) -> None:
+        data = query.data or ""
+        if data.startswith("pvq:") or data.startswith("pvd:"):
+            if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
+                await query.answer("Access denied.", show_alert=True)
+                return
+            parts = data.split(":")
+            session_id = parts[1] if len(parts) > 1 else ""
+            session = preview_sessions.get(session_id)
+            if not session or session["chat_id"] != query.message.chat.id or session["user_id"] != query.from_user.id:
+                await query.answer("This preview expired. Send the URL again.", show_alert=True)
+                return
+            if parts[0] == "pvq":
+                quality = parts[2] if len(parts) > 2 else ""
+                if quality not in {value for value, _ in session["options"]}:
+                    await query.answer("Quality is not available.", show_alert=True)
+                    return
+                session["quality"] = quality
+                label = next((label for value, label in session["options"] if value == quality), quality)
+                info = session["info"]
+                title = html.escape(str(info.get("title") or "FetchJAV video")[:180])
+                code, source = pipeline._identity(session["url"])
+                duration = int(info.get("duration") or 0)
+                size = int(info.get("estimated_size") or 0)
+                caption = (
+                    "🎬 <b>" + title + "</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                    "🆔 <code>" + html.escape(code or "Video") + "</code>\n"
+                    "🌐 " + html.escape(str(info.get("site") or source)) + "\n"
+                    "🎞 Quality: <b>" + html.escape(label) + "</b>\n"
+                    + (f"⏱ Duration: <b>{duration // 60:02d}:{duration % 60:02d}</b>\n" if duration else "")
+                    + (f"📦 Estimated size: <b>{size / (1024 * 1024):.1f} MB</b>\n" if size else "")
+                    + "\n<i>Choose quality, then tap Download.</i>"
+                )
+                rows = []
+                qrow = []
+                for value, text_label in session["options"]:
+                    qrow.append(InlineKeyboardButton(
+                        text=("✓ " if value == quality else "") + text_label[:18],
+                        callback_data=f"pvq:{session_id}:{value}"
+                    ))
+                    if len(qrow) == 3:
+                        rows.append(qrow)
+                        qrow = []
+                if qrow:
+                    rows.append(qrow)
+                rows.append([
+                    InlineKeyboardButton(text="⬇️ Download", callback_data=f"pvd:{session_id}"),
+                    InlineKeyboardButton(text="🌐 Open source", url=session["url"]),
+                ])
+                markup = InlineKeyboardMarkup(inline_keyboard=rows)
+                await query.answer("Quality selected: " + label)
+                if query.message.photo:
+                    await query.message.edit_caption(caption=caption, parse_mode="HTML", reply_markup=markup)
+                else:
+                    await query.message.edit_text(caption, parse_mode="HTML", reply_markup=markup)
+                return
+            session_copy = dict(session)
+            await query.answer("Adding download to queue…")
+            status = await query.message.answer("⏳ <b>FETCHJAV</b>\nAdding selected quality to the download queue…")
+            async def run_preview_download():
+                try:
+                    await pipeline.fetch_and_deliver(
+                        url=session_copy["url"], chat_id=session_copy["chat_id"],
+                        status_message=status, quality=session_copy["quality"]
+                    )
+                except Exception as exc:
+                    log.exception("Preview download failed: %s", session_copy["url"])
+                    await safe_edit_text(status, "❌ <b>FetchJAV failed</b>\n<code>" + html.escape(str(exc)[:500]) + "</code>")
+            asyncio.create_task(run_preview_download())
+            return
         data = query.data or ""
         if data == "noop":
             await query.answer()
