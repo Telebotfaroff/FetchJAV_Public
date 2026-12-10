@@ -270,6 +270,29 @@ class FetchPipeline:
         client = await self._wzgram()
         thumb_path = None
         thumb = None
+        if thumbnail and Path(thumbnail).is_file():
+            try:
+                from PIL import Image
+                thumb_path = str(video_path.with_name(video_path.stem + "_telegram_thumb.jpg"))
+                def prepare_thumb():
+                    with Image.open(thumbnail) as source:
+                        source = source.convert("RGB")
+                        source.thumbnail((320, 320))
+                        source.save(thumb_path, format="JPEG", quality=82, optimize=True)
+                        if Path(thumb_path).stat().st_size > 190 * 1024:
+                            source.save(thumb_path, format="JPEG", quality=65, optimize=True)
+                await asyncio.to_thread(prepare_thumb)
+                if Path(thumb_path).is_file() and Path(thumb_path).stat().st_size <= 200 * 1024:
+                    thumb = thumb_path
+                else:
+                    Path(thumb_path).unlink(missing_ok=True)
+                    thumb_path = None
+            except Exception:
+                log.debug("Could not prepare Telegram thumbnail", exc_info=True)
+                if thumb_path:
+                    Path(thumb_path).unlink(missing_ok=True)
+                thumb_path = None
+                thumb = None
         started_at = time.monotonic()
         last_update = 0.0
         last_bytes = 0
@@ -421,14 +444,21 @@ class FetchPipeline:
                                            (part_path.stat().st_size / video_path.stat().st_size))
                                 )
                             self._active[job_id]["stage"] = f"telegram_upload_{part_number}_of_{total_parts}"
-                            await status_message.edit_text(
-                                f"☁️ <b>{safe_title[:160]}</b>\n"
+                            upload_label = (
+                                f"Part {part_number}/{total_parts}" if total_parts > 1
+                                else "Telegram video upload"
+                            )
+                            initial_upload_text = (
                                 f"Uploading Telegram part {part_number}/{total_parts}…"
+                                if total_parts > 1 else "Uploading video to Telegram…"
+                            )
+                            await status_message.edit_text(
+                                f"☁️ <b>{safe_title[:160]}</b>\\n{initial_upload_text}"
                             )
                             message_id = await self._send_telegram(
                                 part_path, part_caption, thumbnail if part_number == 1 else "",
                                 part_metadata, int(dump_channel), status_message,
-                                f"{safe_title[:110]} · Part {part_number}/{total_parts}"
+                                f"{safe_title[:110]} · {upload_label}"
                             )
                             if message_id is not None:
                                 message_ids.append(message_id)
