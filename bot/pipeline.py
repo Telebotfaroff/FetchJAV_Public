@@ -388,7 +388,9 @@ class FetchPipeline:
                     total = int(event.get("total") or 0)
                     speed = float(event.get("speed") or 0)
                     if total > 0 and (now - download_last_update >= 3 or current >= total):
-                        line = self._progress_line(current, total, speed)
+                        percent = min(100.0, max(0.0, current / total * 100))
+                        speed_mb = max(0.0, speed) / (1024 * 1024)
+                        line = f"{percent:.1f}% · {current:,}/{total:,} segments · {speed_mb:.1f} MB/s"
                         try:
                             await status_message.edit_text(
                                 f"⬇️ <b>{safe_title[:160]}</b>\n"
