@@ -43,10 +43,10 @@ def probe(path):
         )
         report = (result.stderr or "") + "\n" + (result.stdout or "")
         duration_match = re.search(
-            r"Duration:\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", report
+            r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", report
         )
         video_match = re.search(
-            r"Video:\\s*([^,\\s]+).*?(\\d{2,5})x(\\d{2,5})", report,
+            r"Video:\s*([^,\s]+).*?(\d{2,5})x(\d{2,5})", report,
             re.IGNORECASE | re.DOTALL
         )
         duration = 0
