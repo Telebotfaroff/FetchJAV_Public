@@ -27,12 +27,16 @@ logging.basicConfig(
 log = logging.getLogger("fetchjav")
 
 
-def is_allowed(message: Message, settings: Settings) -> bool:
-    if message.from_user is None:
+def is_allowed_user(user_id: int | None, settings: Settings) -> bool:
+    if user_id is None:
         return False
     if settings.allowed_users:
-        return message.from_user.id in settings.allowed_users
-    return os.getenv('ALLOW_PUBLIC_ACCESS', '').lower() == 'true'
+        return user_id in settings.allowed_users
+    return os.getenv("ALLOW_PUBLIC_ACCESS", "").lower() == "true"
+
+
+def is_allowed(message: Message, settings: Settings) -> bool:
+    return is_allowed_user(message.from_user.id if message.from_user else None, settings)
 
 
 def supported_video_url(raw: str) -> bool:
@@ -395,7 +399,7 @@ async def main() -> None:
             return
 
         if data.startswith("cfg:"):
-            if not is_allowed(query.message, settings):
+            if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
                 await query.answer("Access denied.", show_alert=True)
                 return
             parts = data.split(":")
