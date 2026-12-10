@@ -31,7 +31,7 @@ async function probe(path) {
   });
   const data = JSON.parse(output || "{}");
   const video = (data.streams || []).find(stream => stream.codec_type === "video") || {};
-  return { duration: Math.max(1, Math.round(Number(data.format?.duration || 0))), width: Number(video.width || 0), height: Number(video.height || 0) };
+  return { duration: Math.max(1, Number(data.format?.duration || 0)), width: Number(video.width || 0), height: Number(video.height || 0) };
 }
 export async function splitForTelegram(inputPath, storageDir) {
   const originalSize = (await stat(inputPath)).size;
@@ -41,7 +41,7 @@ export async function splitForTelegram(inputPath, storageDir) {
   if (!info.duration) throw new Error("Cannot split large video: ffprobe could not read its duration.");
   const cleanupDir = join(resolve(storageDir), ".fetchjav-split-" + randomUUID());
   await mkdir(cleanupDir, { recursive: true });
-  let segmentTime = Math.max(1, info.duration * TELEGRAM_SAFE_PART_BYTES / originalSize * 0.88);
+  let segmentTime = Math.max(1, info.duration * TELEGRAM_SAFE_PART_BYTES / originalSize * 0.94);
   try {
     for (let attempt = 0; attempt < 8; attempt++) {
       await rm(cleanupDir, { recursive: true, force: true });
@@ -59,7 +59,7 @@ export async function splitForTelegram(inputPath, storageDir) {
       }));
       if (parts.every(part => part.size <= TELEGRAM_SAFE_PART_BYTES)) return { parts, cleanupDir };
       const largest = Math.max(...parts.map(part => part.size));
-      segmentTime *= Math.min(0.8, TELEGRAM_SAFE_PART_BYTES / largest * 0.9);
+      segmentTime *= Math.min(0.95, TELEGRAM_SAFE_PART_BYTES / largest * 0.97);
       if (segmentTime < 1) break;
     }
     throw new Error("Could not create Telegram-safe parts below " + (TELEGRAM_SAFE_PART_BYTES / 1_000_000_000).toFixed(2) + " GB. Original video has been retained.");
