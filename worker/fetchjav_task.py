@@ -29,21 +29,37 @@ def log_to_stderr():
 
 
 def probe(path):
+    """Read container/video metadata without requiring a separate ffprobe binary."""
+    import re
     try:
+        try:
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            ffmpeg = "ffmpeg"
         result = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries",
-             "format=duration:stream=codec_type,codec_name,width,height",
-             "-of", "json", str(path)],
-            capture_output=True, text=True, timeout=30, check=True
+            [ffmpeg, "-hide_banner", "-i", str(path), "-f", "null", "-"],
+            capture_output=True, text=True, timeout=90
         )
-        data = json.loads(result.stdout or "{}")
-        video = next((s for s in data.get("streams", [])
-                      if s.get("codec_type") == "video"), {})
+        report = (result.stderr or "") + "\n" + (result.stdout or "")
+        duration_match = re.search(
+            r"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", report
+        )
+        video_match = re.search(
+            r"Video:\\s*([^,\\s]+).*?(\\d{2,5})x(\\d{2,5})", report,
+            re.IGNORECASE | re.DOTALL
+        )
+        duration = 0
+        if duration_match:
+            hours, minutes, seconds = duration_match.groups()
+            duration = round(int(hours) * 3600 + int(minutes) * 60 + float(seconds))
         return {
-            "duration": round(float(data.get("format", {}).get("duration") or 0)),
-            "width": int(video.get("width") or 0),
-            "height": int(video.get("height") or 0),
-            "codec": video.get("codec_name") or ""
+            "duration": duration,
+            "width": int(video_match.group(2)) if video_match else 0,
+            "height": int(video_match.group(3)) if video_match else 0,
+            "codec": video_match.group(1) if video_match else "",
+            **({"probe_error": "FFmpeg could not detect duration or video dimensions"}
+               if not duration or not video_match else {})
         }
     except Exception as exc:
         return {"duration": 0, "width": 0, "height": 0, "probe_error": str(exc)}
