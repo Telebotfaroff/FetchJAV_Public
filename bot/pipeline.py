@@ -285,7 +285,7 @@ class FetchPipeline:
                 line = self._progress_line(current, total, speed)
                 try:
                     await status_message.edit_text(
-                        f"☁️ <b>{html.escape(progress_label[:150])}</b>\\n"
+                        f"☁️ <b>{html.escape(progress_label[:150])}</b>\n"
                         f"Uploading · {line}"
                     )
                 except Exception:
@@ -355,7 +355,7 @@ class FetchPipeline:
                 }
 
                 self._active[job_id]["stage"] = "downloading"
-                await status_message.edit_text(f"⬇️ <b>{safe_title[:180]}</b>\\nDownloading video segments…")
+                await status_message.edit_text(f"⬇️ <b>{safe_title[:180]}</b>\nDownloading video segments…")
                 download_last_update = 0.0
 
                 async def download_progress(event: dict[str, Any]) -> None:
@@ -368,7 +368,7 @@ class FetchPipeline:
                         line = self._progress_line(current, total, speed)
                         try:
                             await status_message.edit_text(
-                                f"⬇️ <b>{safe_title[:160]}</b>\\n"
+                                f"⬇️ <b>{safe_title[:160]}</b>\n"
                                 f"Downloading · {line}"
                             )
                         except Exception:
