@@ -561,7 +561,7 @@ class FetchPipeline:
             await status_message.edit_text(
                 f"✅ <b>{safe_title[:180]}</b>\n"
                 f"📦 {video_path.stat().st_size / (1024 * 1024):.1f} MB\n"
-                f"📨 Telegram: <code>{result.get('telegram_parts', 0) or '—'} part(s)</code> · "
+                f"📨 Telegram: <code>{'not selected' if not result.get('telegram_parts') else '1 video' if int(result.get('telegram_parts')) == 1 else str(result.get('telegram_parts')) + ' split parts'}</code> · "
                 f"IDs: <code>{', '.join(map(str, result.get('telegram_message_ids', []))) or 'not selected'}</code>\n"
                 f"🔗 FileNext: {html.escape(result.get('filenext_url') or 'not selected')}\n"
                 + ("⚠️ History sync needs retry." if result.get("history_saved") is False else "🗃 History saved.")
