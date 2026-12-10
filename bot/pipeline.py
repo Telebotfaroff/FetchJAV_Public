@@ -202,7 +202,7 @@ class FetchPipeline:
                     continue
                 if event.get("event") == "error":
                     raise RuntimeError(event.get("message", "Fetch worker failed"))
-                if event.get("event") == "progress" and progress_callback is not None:
+                if event.get("event") in ("progress", "phase") and progress_callback is not None:
                     try:
                         await progress_callback(event)
                     except Exception:
@@ -441,8 +441,38 @@ class FetchPipeline:
 
             async with self.assembly_slots:
                 self._active[job_id]["stage"] = "assembling"
+                assembly_last_update = 0.0
+
+                async def assembly_progress(event: dict[str, Any]) -> None:
+                    nonlocal assembly_last_update
+                    now = time.monotonic()
+                    phase = str(event.get("phase") or "merging")
+                    current = int(event.get("current") or 0)
+                    total = int(event.get("total") or 0)
+                    if total <= 0:
+                        return
+                    if now - assembly_last_update < 3 and current < total:
+                        return
+                    percent = min(100.0, max(0.0, current / total * 100))
+                    if phase == "merging":
+                        detail = f"Combining segments · {percent:.1f}% · {current:,}/{total:,}"
+                    elif phase == "remuxing":
+                        detail = f"Remuxing MP4 · {percent:.1f}%"
+                    else:
+                        detail = f"Assembling MP4 · {percent:.1f}%"
+                    try:
+                        await status_message.edit_text(
+                            f"🧩 <b>{safe_title[:160]}</b>\n{detail}"
+                        )
+                    except Exception:
+                        log.debug("Assembly progress edit failed", exc_info=True)
+                    assembly_last_update = now
+
                 await status_message.edit_text(f"🧩 <b>{safe_title[:180]}</b>\nAssembling MP4…")
-                assembled = await self._worker("assemble", url, job_dir, worker_env)
+                assembled = await self._worker(
+                    "assemble", url, job_dir, worker_env,
+                    progress_callback=assembly_progress
+                )
                 video_path = Path(str(assembled.get("path", ""))).resolve()
                 if not video_path.is_file() or video_path.stat().st_size <= 0:
                     raise RuntimeError("Assembly did not produce a valid video file")
