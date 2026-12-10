@@ -964,25 +964,56 @@ class M3U8Crawler:
         out_arg = os.path.join(ff_dir, os.path.basename(out_mp4))
         log_path = os.path.join(workdir, 'ffmpeg.log')
         cmd = [ffmpeg, '-y', '-hide_banner', '-loglevel', 'error',
+               '-progress', 'pipe:1', '-nostats',
                '-fflags', '+genpts', '-i', in_arg,
                '-c', 'copy', '-movflags', '+faststart',
                '-avoid_negative_ts', 'make_zero', out_arg]
         print('正在重新封裝為可正常拖曳的 MP4 ...', flush=True)
         try:
+            input_size = max(1, os.path.getsize(merged_ts))
             with open(log_path, 'wb') as errf:
                 proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.DEVNULL, stderr=errf,
+                                        stdout=subprocess.PIPE, stderr=errf,
+                                        bufsize=1, universal_newlines=True,
                                         **_no_window_kwargs())
                 self._ffmpeg_proc = proc
+                last_sample_at = time.monotonic()
+                last_sample_size = 0
                 try:
-                    while True:
-                        try:
-                            proc.wait(timeout=0.3); break
-                        except subprocess.TimeoutExpired:
-                            if self._cancel_job:
-                                proc.kill(); proc.wait(); return False
+                    for line in proc.stdout:
+                        if self._cancel_job:
+                            proc.kill()
+                            proc.wait()
+                            return False
+                        line = line.strip()
+                        if line.startswith('total_size='):
+                            raw_size = line.split('=', 1)[1]
+                            if raw_size.isdigit():
+                                current_size = int(raw_size)
+                                now = time.monotonic()
+                                elapsed = max(0.001, now - last_sample_at)
+                                speed = max(0, (current_size - last_sample_size) / elapsed)
+                                callback = getattr(self, '_phase_callback', None)
+                                if callback:
+                                    try:
+                                        callback('remuxing', min(current_size, input_size),
+                                                 input_size, speed)
+                                    except Exception:
+                                        pass
+                                last_sample_at = now
+                                last_sample_size = current_size
+                        elif line == 'progress=end':
+                            callback = getattr(self, '_phase_callback', None)
+                            if callback:
+                                try:
+                                    callback('remuxing', input_size, input_size, 0)
+                                except Exception:
+                                    pass
+                    proc.wait()
                 finally:
                     self._ffmpeg_proc = None
+                    if proc.stdout:
+                        proc.stdout.close()
         except Exception as e:
             print(f'[合成] ffmpeg 執行錯誤: {e}', flush=True)
             return False
