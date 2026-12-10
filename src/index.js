@@ -169,11 +169,13 @@ function listingKeyboard(batchId, batch, page) {
 }
 function qualityKeyboard(sessionId, options = []) {
   const keyboard = new InlineKeyboard();
+  const session = sessions.get(sessionId);
+  const selectedDefault = session?.mode === "filenext" ? fileNextModeQuality : defaultQuality;
   const choices = Array.isArray(options) && options.length ? options : [{ value: "highest", label: "Best available" }];
   choices.forEach((option, index) => {
     const value = String(option.value || "highest");
     const label = String(option.label || (value === "highest" ? "Best available" : value + "p"));
-    const isDefault = value === defaultQuality;
+    const isDefault = value === selectedDefault;
     keyboard.text((isDefault ? "✓ " : "🎞 ") + label + (isDefault ? " · default" : ""), "quality:" + sessionId + ":" + value);
     if (index % 2 === 1) keyboard.row();
   });
@@ -555,6 +557,7 @@ async function inspectUrl(ctx, url, mode = "main") {
       "\n<i>Ready to download</i>";
     const keyboard = new InlineKeyboard()
       .text("⬇️ Download · " + selectedQuality, "download:" + id)
+      .text("🎞 Choose quality", "qualitypick:" + id).row()
       .url("🌐 Open source", url);
     if (result.thumbnail) {
       await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
@@ -654,6 +657,7 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     // One Telegram progress edit at most every 4 seconds. Set the timestamp
     // before awaiting the API call so bursts cannot overlap into extra edits.
     let lastUpdate = Date.now();
+    let lastPhaseUpdate = 0;
     let estimatedSize = Number(session.result.estimated_size || 0);
     let sizeConfidence = session.result.size_confidence || "unknown";
     const handle = runFetchJav("download", session.url, storage, async event => {
@@ -674,16 +678,30 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
           "━━━━━━━━━━━━━━━━━━━━\n<i>Preparing video segments…</i>");
         return;
       }
-      if (now - lastUpdate < 4000) return;
-      lastUpdate = now;
       if (event.event === "phase") {
+        if (now - (lastPhaseUpdate || 0) < 2000) return;
+        lastPhaseUpdate = now;
         if (event.phase === "merging") {
+          const done = Number(event.current || 0), total = Number(event.total || 0);
+          const percent = total > 0 ? Math.min(100, Math.floor(done / total * 100)) : 0;
           await updateStatus(
             "🧩 <b>FETCHJAV · ASSEMBLING MP4</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
             "🎬 <b>" + title + "</b>\n" +
-            "🧩 Segments: <code>" + Number(event.total || 0).toLocaleString("en-US") + "</code>\n" +
-            "⚙️ FFmpeg is combining the downloaded segments…\n" +
+            "📊 <b>" + percent + "%</b>  <code>" + progressBar(done, total) + "</code>\n" +
+            "🧩 Segments: <code>" + done.toLocaleString("en-US") + " / " + total.toLocaleString("en-US") + "</code>\n" +
+            "⚙️ Combining downloaded segments…\n" +
             "📦 Output: <code>One complete MP4 file</code>");
+        } else if (event.phase === "remuxing") {
+          const done = Number(event.current || 0), total = Number(event.total || 0);
+          const percent = total > 0 ? Math.min(99, Math.floor(done / total * 100)) : 0;
+          const speed = Number(event.speed || 0);
+          await updateStatus(
+            "🧩 <b>FETCHJAV · FFMPEG REMUXING</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
+            "🎬 <b>" + title + "</b>\n" +
+            "📊 <b>" + percent + "%</b>  <code>" + progressBar(done, total) + "</code>\n" +
+            "📦 Processed: <code>" + formatBytes(done) + " / " + formatBytes(total) + "</code>\n" +
+            "⚡ Speed: <code>" + (speed > 0 ? formatBytes(speed) + "/s" : "Calculating…") + "</code>\n" +
+            "📤 Upload starts after MP4 validation.");
         } else {
           await updateStatus(
             "🧩 <b>FETCHJAV · FINALIZING VIDEO</b>\n━━━━━━━━━━━━━━━━━━━━\n" +
@@ -693,6 +711,8 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         }
         return;
       }
+      if (now - lastUpdate < 4000) return;
+      lastUpdate = now;
       const percent = event.total > 0
         ? Math.max(0, Math.min(100, Math.floor(event.current / event.total * 100)))
         : 0;
@@ -1550,8 +1570,8 @@ bot.callbackQuery(/^listdownload:/, async ctx => {
   const entry = batch.entries[Number(match[2])];
   if (!entry || !sessions.has(entry.id))
     return ctx.answerCallbackQuery({ text: "Video is no longer available." });
-  await ctx.answerCallbackQuery({ text: "Starting individual download…" });
-  await downloadAndDeliver(ctx, entry.id);
+  await ctx.answerCallbackQuery({ text: "Opening quality options…" });
+  await prepareQualitySelection(ctx, entry.id);
 });
 bot.callbackQuery(/^lt:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
@@ -1643,6 +1663,25 @@ bot.callbackQuery(/^download:/, async ctx => {
   if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
   const taskId = ctx.callbackQuery.data.slice("download:".length);
   await downloadAndDeliver(ctx, taskId);
+});
+bot.callbackQuery(/^qualitypick:([0-9a-f-]{36})$/i, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const taskId = ctx.callbackQuery.data.slice("qualitypick:".length);
+  await ctx.answerCallbackQuery({ text: "Loading quality options…" });
+  await prepareQualitySelection(ctx, taskId);
+});
+bot.callbackQuery(/^quality:([0-9a-f-]{36}):(highest|1080|720|480|360)$/i, async ctx => {
+  if (!allowed(ctx)) return ctx.answerCallbackQuery({ text: "Access denied." });
+  const match = ctx.callbackQuery.data.match(/^quality:([0-9a-f-]{36}):(highest|1080|720|480|360)$/i);
+  const taskId = match[1], quality = match[2];
+  const session = sessions.get(taskId);
+  if (!session || session.chatId !== ctx.chat.id || session.userId !== ctx.from.id)
+    return ctx.answerCallbackQuery({ text: "This quality selection expired.", show_alert: true });
+  const options = session.result?.quality_options || [];
+  if (options.length && !options.some(option => String(option.value) === quality))
+    return ctx.answerCallbackQuery({ text: "That quality is not available for this video.", show_alert: true });
+  await ctx.answerCallbackQuery({ text: "Starting " + (quality === "highest" ? "best available" : quality + "p") + " download…" });
+  await downloadAndDeliver(ctx, taskId, { acknowledge: false, quality });
 });
 bot.on("message:text", async ctx => {
   if (!allowed(ctx) || ctx.message.text.startsWith("/")) return;
