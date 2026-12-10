@@ -9,6 +9,7 @@ import hashlib
 import re
 import shutil
 import tempfile
+import time
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -249,25 +250,50 @@ class FetchPipeline:
 
         return await asyncio.to_thread(split_one, video_path, duration)
 
+    @staticmethod
+    def _progress_line(current: int, total: int, speed: float) -> str:
+        def size(value: int) -> str:
+            amount = float(max(0, value))
+            for unit in ("B", "KB", "MB", "GB"):
+                if amount < 1024 or unit == "GB":
+                    return f"{amount:.1f} {unit}"
+                amount /= 1024
+            return f"{amount:.1f} GB"
+
+        percent = (current / total * 100) if total > 0 else 0
+        amount = f"{size(current)} / {size(total)}" if total > 0 else size(current)
+        return f"{percent:.1f}% · {amount} · {size(int(speed))}/s"
+
     async def _send_telegram(self, video_path: Path, caption: str, thumbnail: str,
-                             metadata: dict[str, Any], chat_id: int) -> int | None:
+                             metadata: dict[str, Any], chat_id: int,
+                             status_message=None, progress_label: str = "Telegram upload") -> int | None:
         client = await self._wzgram()
         thumb_path = None
         thumb = None
-        if thumbnail and Path(thumbnail).is_file():
-            try:
-                from PIL import Image
-                image = Image.open(thumbnail).convert("RGB")
-                image.thumbnail((320, 320))
-                handle = tempfile.NamedTemporaryFile(prefix="fetchjav-thumb-", suffix=".jpg", delete=False)
-                thumb_path = handle.name
-                handle.close()
-                image.save(thumb_path, "JPEG", quality=82, optimize=True)
-                if Path(thumb_path).stat().st_size > 200 * 1024:
-                    image.save(thumb_path, "JPEG", quality=65, optimize=True)
-                thumb = thumb_path
-            except Exception:
-                log.exception("Thumbnail preparation failed; uploading without thumbnail")
+        started_at = time.monotonic()
+        last_update = 0.0
+        last_bytes = 0
+        last_sample_at = started_at
+
+        async def upload_progress(current: int, total: int, *_args) -> None:
+            nonlocal last_update, last_bytes, last_sample_at
+            now = time.monotonic()
+            elapsed = max(0.001, now - last_sample_at)
+            speed = max(0.0, (current - last_bytes) / elapsed)
+            complete = total > 0 and current >= total
+            if status_message is not None and (complete or now - last_update >= 3):
+                line = self._progress_line(current, total, speed)
+                try:
+                    await status_message.edit_text(
+                        f"☁️ <b>{html.escape(progress_label[:150])}</b>\\n"
+                        f"Uploading · {line}"
+                    )
+                except Exception:
+                    log.debug("Telegram upload progress edit failed", exc_info=True)
+                last_update = now
+                last_bytes = current
+                last_sample_at = now
+
         try:
             sent = await client.send_video(
                 chat_id=int(chat_id),
@@ -278,6 +304,8 @@ class FetchPipeline:
                 width=int(metadata.get("width") or 0),
                 height=int(metadata.get("height") or 0),
                 thumb=thumb,
+                progress=upload_progress,
+                progress_args=(),
             )
             return getattr(sent, "id", None)
         finally:
@@ -327,8 +355,28 @@ class FetchPipeline:
                 }
 
                 self._active[job_id]["stage"] = "downloading"
-                await status_message.edit_text(f"⬇️ <b>{safe_title[:180]}</b>\nDownloading video segments…")
-                await self._worker("download", url, job_dir, worker_env)
+                await status_message.edit_text(f"⬇️ <b>{safe_title[:180]}</b>\\nDownloading video segments…")
+                download_last_update = 0.0
+
+                async def download_progress(event: dict[str, Any]) -> None:
+                    nonlocal download_last_update
+                    now = time.monotonic()
+                    current = int(event.get("current") or 0)
+                    total = int(event.get("total") or 0)
+                    speed = float(event.get("speed") or 0)
+                    if total > 0 and (now - download_last_update >= 3 or current >= total):
+                        line = self._progress_line(current, total, speed)
+                        try:
+                            await status_message.edit_text(
+                                f"⬇️ <b>{safe_title[:160]}</b>\\n"
+                                f"Downloading · {line}"
+                            )
+                        except Exception:
+                            log.debug("Download progress edit failed", exc_info=True)
+                        download_last_update = now
+
+                await self._worker("download", url, job_dir, worker_env,
+                                   progress_callback=download_progress)
 
             async with self.assembly_slots:
                 self._active[job_id]["stage"] = "assembling"
@@ -379,7 +427,8 @@ class FetchPipeline:
                             )
                             message_id = await self._send_telegram(
                                 part_path, part_caption, thumbnail if part_number == 1 else "",
-                                part_metadata, int(dump_channel)
+                                part_metadata, int(dump_channel), status_message,
+                                f"{safe_title[:110]} · Part {part_number}/{total_parts}"
                             )
                             if message_id is not None:
                                 message_ids.append(message_id)
