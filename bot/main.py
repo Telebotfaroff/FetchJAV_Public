@@ -1031,7 +1031,7 @@ async def main() -> None:
             "/fetch URL — Download and deliver a video\n"
             "/search CODE — Search MissAV by code or prefix\n"
             "/browse URL — Scan a MissAV listing\n"
-            "/auto — Start MissAV autopilot\n/auto status — Show autopilot status\n/stopauto — Stop autopilot\n"
+            "/auto — Start MissAV autopilot (parallel)\n/auto serial — One video: download → assemble → upload → next\n/auto parallel — Process multiple videos concurrently\n/auto status — Show autopilot status\n/stopauto — Stop autopilot\n"
             "/status — Runtime status\n/cancel — Cancel active jobs\n"
             "/settings — Configure delivery and workers\n/setdumpchannel ID — Set Telegram dump channel\n/setfilenextchat ID — Set FileNext card channel"
         )
