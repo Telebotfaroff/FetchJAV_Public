@@ -319,25 +319,9 @@ class FetchPipeline:
     async def _prepare_telegram_thumbnail(self, video_path: Path,
                                            metadata: dict[str, Any],
                                            fallback_thumbnail: str = "") -> str | None:
-        """Create a Telegram-sized JPEG, falling back to the site's poster."""
+        """Use the site's poster as the primary Telegram thumbnail; extract a frame only as fallback."""
         started = time.monotonic()
         thumb_path = str(video_path.with_name(video_path.stem + "_telegram_thumb.jpg"))
-
-        def prepare_from_video():
-            import imageio_ffmpeg
-            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-            duration = max(0, int(float(metadata.get("duration") or 0)))
-            seek = min(3, max(0, duration // 10))
-            command = [
-                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                "-ss", str(seek), "-i", str(video_path),
-                "-map", "0:v:0", "-frames:v", "1",
-                "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
-                "-q:v", "4", thumb_path,
-            ]
-            proc = subprocess.run(command, capture_output=True, text=True, timeout=45)
-            if proc.returncode or not Path(thumb_path).is_file() or Path(thumb_path).stat().st_size == 0:
-                raise RuntimeError((proc.stderr or "FFmpeg could not extract a thumbnail")[-300:])
 
         def normalize_image(source_path: str):
             from PIL import Image
@@ -352,22 +336,36 @@ class FetchPipeline:
             if not Path(thumb_path).is_file() or Path(thumb_path).stat().st_size == 0 or Path(thumb_path).stat().st_size > 200 * 1024:
                 raise RuntimeError("Telegram thumbnail is empty or exceeds 200 KB")
 
-        try:
+        def prepare_from_video():
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+            duration = max(0, int(float(metadata.get("duration") or 0)))
+            seek = max(1, min(30, duration // 4)) if duration else 1
+            command = [
+                ffmpeg, "-y", "-ss", str(seek), "-i", str(video_path),
+                "-frames:v", "1", "-vf", "scale='min(320,iw)':-2",
+                "-q:v", "4", thumb_path,
+            ]
+            proc = subprocess.run(command, capture_output=True, text=True, timeout=45)
+            if proc.returncode or not Path(thumb_path).is_file() or Path(thumb_path).stat().st_size == 0:
+                raise RuntimeError((proc.stderr or "FFmpeg could not extract a thumbnail")[-300:])
+
+        # Prefer the exact poster supplied by the website. This is the primary
+        # thumbnail for Telegram and FileNext; video-frame extraction is fallback only.
+        if fallback_thumbnail and Path(fallback_thumbnail).is_file():
             try:
-                await asyncio.to_thread(prepare_from_video)
-                await asyncio.to_thread(normalize_image, thumb_path)
-                log.info("Telegram video-frame thumbnail prepared in %.2fs", time.monotonic() - started)
+                await asyncio.to_thread(normalize_image, fallback_thumbnail)
+                log.info("Telegram site-poster thumbnail prepared in %.2fs", time.monotonic() - started)
                 return thumb_path
-            except Exception as frame_error:
-                log.warning("Video-frame thumbnail failed; trying site poster: %s", frame_error)
+            except Exception as poster_error:
+                log.warning("Site-poster thumbnail failed; trying video frame: %s", poster_error)
                 Path(thumb_path).unlink(missing_ok=True)
 
-            if fallback_thumbnail and Path(fallback_thumbnail).is_file():
-                await asyncio.to_thread(normalize_image, fallback_thumbnail)
-                log.info("Telegram poster thumbnail prepared in %.2fs", time.monotonic() - started)
-                return thumb_path
-
-            raise RuntimeError("Neither video frame nor site poster could produce a Telegram thumbnail")
+        try:
+            await asyncio.to_thread(prepare_from_video)
+            await asyncio.to_thread(normalize_image, thumb_path)
+            log.info("Telegram video-frame fallback thumbnail prepared in %.2fs", time.monotonic() - started)
+            return thumb_path
         except Exception:
             log.warning("Telegram thumbnail preparation failed", exc_info=True)
             Path(thumb_path).unlink(missing_ok=True)
