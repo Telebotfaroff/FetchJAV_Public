@@ -29,8 +29,38 @@ def log_to_stderr():
 
 
 def probe(path):
-    """Read container/video metadata without requiring a separate ffprobe binary."""
+    """Read accurate MP4 metadata with ffprobe, falling back to FFmpeg parsing."""
+    import json
     import re
+    import shutil
+
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe:
+        try:
+            result = subprocess.run(
+                [
+                    ffprobe, "-v", "error", "-show_entries",
+                    "format=duration:stream=codec_type,width,height",
+                    "-of", "json", str(path),
+                ],
+                capture_output=True, text=True, timeout=60, check=True,
+            )
+            payload = json.loads(result.stdout or "{}")
+            streams = payload.get("streams") or []
+            video = next((item for item in streams if item.get("codec_type") == "video"), {})
+            duration = float((payload.get("format") or {}).get("duration") or 0)
+            width = int(video.get("width") or 0)
+            height = int(video.get("height") or 0)
+            if duration > 0 and width > 0 and height > 0:
+                return {
+                    "duration": max(1, int(round(duration))),
+                    "width": width,
+                    "height": height,
+                }
+        except Exception as exc:
+            print(f"[FetchJAV] ffprobe metadata read failed; using FFmpeg fallback: {exc}",
+                  file=sys.stderr, flush=True)
+
     try:
         try:
             import imageio_ffmpeg
@@ -41,18 +71,16 @@ def probe(path):
             [ffmpeg, "-hide_banner", "-i", str(path), "-f", "null", "-"],
             capture_output=True, text=True, timeout=90
         )
-        report = (result.stderr or "") + "\n" + (result.stdout or "")
-        duration_match = re.search(
-            r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", report
-        )
+        report = (result.stderr or "") + "\\n" + (result.stdout or "")
+        duration_match = re.search(r"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", report)
         video_match = re.search(
-            r"Video:\s*([^,\s]+).*?(\d{2,5})x(\d{2,5})", report,
+            r"Video:\\s*([^,\\s]+).*?(\\d{2,5})x(\\d{2,5})", report,
             re.IGNORECASE | re.DOTALL
         )
         duration = 0
         if duration_match:
             hours, minutes, seconds = duration_match.groups()
-            duration = round(int(hours) * 3600 + int(minutes) * 60 + float(seconds))
+            duration = max(1, int(round(int(hours) * 3600 + int(minutes) * 60 + float(seconds))))
         return {
             "duration": duration,
             "width": int(video_match.group(2)) if video_match else 0,
