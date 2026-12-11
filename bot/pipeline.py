@@ -106,6 +106,9 @@ class FetchPipeline:
         self.storage = Path(settings.download_dir).resolve()
         self.storage.mkdir(parents=True, exist_ok=True)
         self.download_slots = AdjustableSemaphore(worker_settings["download_workers"])
+        # Bound the number of jobs allowed to hold segment files at once.
+        # A job reserves this slot before downloading and releases it after assembly.
+        self.processing_slots = AdjustableSemaphore(worker_settings["assembly_workers"])
         self.assembly_slots = AdjustableSemaphore(worker_settings["assembly_workers"])
         self.upload_slots = AdjustableSemaphore(worker_settings["upload_workers"])
         self._active: dict[str, dict[str, Any]] = {}
@@ -124,6 +127,7 @@ class FetchPipeline:
         self.worker_settings.update(changes)
         await asyncio.gather(
             self.download_slots.resize(self.worker_settings["download_workers"]),
+            self.processing_slots.resize(self.worker_settings["assembly_workers"]),
             self.assembly_slots.resize(self.worker_settings["assembly_workers"]),
             self.upload_slots.resize(self.worker_settings["upload_workers"]),
         )
@@ -419,110 +423,117 @@ class FetchPipeline:
         keep_job_dir = False
         try:
             job_dir.mkdir(parents=True, exist_ok=True)
-            async with self.download_slots:
-                self._active[job_id]["stage"] = "inspecting"
-                await status_message.edit_text("🔎 <b>FETCHJAV</b>\nInspecting video page…")
-                info = await self._worker("inspect", url, job_dir)
-                title = str(info.get("title") or "FetchJAV video")
-                display_title = await _english_title(title)
-                safe_title = html.escape(display_title or title)
-                self._active[job_id]["title"] = display_title or title
-                self._active[job_id]["progress_text"] = "Preparing download"
-                thumbnail = str(info.get("thumbnail") or "")
-                worker_env = {
-                    "RESOLUTION": str(quality or self.worker_settings.get("default_quality", "highest")),
-                    "MAX_WORKERS_PER_VIDEO": str(self.worker_settings.get("segment_workers", 4)),
-                }
-
-                self._active[job_id]["stage"] = "downloading"
-                await status_message.edit_text(f"⬇️ <b>{safe_title[:180]}</b>\nDownloading video segments…")
-                download_last_update = 0.0
-
-                async def download_progress(event: dict[str, Any]) -> None:
-                    nonlocal download_last_update
-                    now = time.monotonic()
-                    current = int(event.get("current") or 0)
-                    total = int(event.get("total") or 0)
-                    speed = float(event.get("speed") or 0)
-                    if total > 0:
-                        percent_now = min(100.0, max(0.0, current / total * 100))
-                        self._active[job_id]["progress_text"] = (
-                            f"{percent_now:.1f}% · {current:,}/{total:,} segments · "
-                            f"{max(0.0, speed) / (1024 * 1024):.1f} MB/s"
-                        )
-                    if total > 0 and (now - download_last_update >= 3 or current >= total):
+            # Apply backpressure before creating segment files. With the default
+            # assembly_workers=1, only one video can be downloading OR assembling;
+            # the next Autopilot job waits until assembly finishes, avoiding a pile
+            # of completed segment directories consuming disk space.
+            self._active[job_id]["stage"] = "waiting_for_pipeline"
+            self._active[job_id]["progress_text"] = "Waiting for previous video to finish assembly"
+            async with self.processing_slots:
+                async with self.download_slots:
+                    self._active[job_id]["stage"] = "inspecting"
+                    await status_message.edit_text("🔎 <b>FETCHJAV</b>\nInspecting video page…")
+                    info = await self._worker("inspect", url, job_dir)
+                    title = str(info.get("title") or "FetchJAV video")
+                    display_title = await _english_title(title)
+                    safe_title = html.escape(display_title or title)
+                    self._active[job_id]["title"] = display_title or title
+                    self._active[job_id]["progress_text"] = "Preparing download"
+                    thumbnail = str(info.get("thumbnail") or "")
+                    worker_env = {
+                        "RESOLUTION": str(quality or self.worker_settings.get("default_quality", "highest")),
+                        "MAX_WORKERS_PER_VIDEO": str(self.worker_settings.get("segment_workers", 4)),
+                    }
+    
+                    self._active[job_id]["stage"] = "downloading"
+                    await status_message.edit_text(f"⬇️ <b>{safe_title[:180]}</b>\nDownloading video segments…")
+                    download_last_update = 0.0
+    
+                    async def download_progress(event: dict[str, Any]) -> None:
+                        nonlocal download_last_update
+                        now = time.monotonic()
+                        current = int(event.get("current") or 0)
+                        total = int(event.get("total") or 0)
+                        speed = float(event.get("speed") or 0)
+                        if total > 0:
+                            percent_now = min(100.0, max(0.0, current / total * 100))
+                            self._active[job_id]["progress_text"] = (
+                                f"{percent_now:.1f}% · {current:,}/{total:,} segments · "
+                                f"{max(0.0, speed) / (1024 * 1024):.1f} MB/s"
+                            )
+                        if total > 0 and (now - download_last_update >= 3 or current >= total):
+                            percent = min(100.0, max(0.0, current / total * 100))
+                            speed_mb = max(0.0, speed) / (1024 * 1024)
+                            line = f"{percent:.1f}% · {current:,}/{total:,} segments · {speed_mb:.1f} MB/s"
+                            try:
+                                await status_message.edit_text(
+                                    f"⬇️ <b>{safe_title[:160]}</b>\n"
+                                    f"Downloading · {line}"
+                                )
+                            except Exception:
+                                log.debug("Download progress edit failed", exc_info=True)
+                            download_last_update = now
+    
+                    await self._worker("download", url, job_dir, worker_env,
+                                       progress_callback=download_progress)
+    
+                async with self.assembly_slots:
+                    self._active[job_id]["stage"] = "assembling"
+                    self._active[job_id]["progress_text"] = "Combining video segments"
+                    assembly_last_update = 0.0
+    
+                    async def assembly_progress(event: dict[str, Any]) -> None:
+                        nonlocal assembly_last_update
+                        now = time.monotonic()
+                        phase = str(event.get("phase") or "merging")
+                        current = int(event.get("current") or 0)
+                        total = int(event.get("total") or 0)
+                        if total <= 0:
+                            return
+                        if now - assembly_last_update < 3 and current < total:
+                            return
                         percent = min(100.0, max(0.0, current / total * 100))
-                        speed_mb = max(0.0, speed) / (1024 * 1024)
-                        line = f"{percent:.1f}% · {current:,}/{total:,} segments · {speed_mb:.1f} MB/s"
+                        if phase == "merging":
+                            detail = f"Combining segments · {percent:.1f}% · {current:,}/{total:,}"
+                        elif phase == "remuxing":
+                            detail = f"Remuxing MP4 · {percent:.1f}%"
+                        else:
+                            detail = f"Assembling MP4 · {percent:.1f}%"
                         try:
                             await status_message.edit_text(
-                                f"⬇️ <b>{safe_title[:160]}</b>\n"
-                                f"Downloading · {line}"
+                                f"🧩 <b>{safe_title[:160]}</b>\n{detail}"
                             )
                         except Exception:
-                            log.debug("Download progress edit failed", exc_info=True)
-                        download_last_update = now
-
-                await self._worker("download", url, job_dir, worker_env,
-                                   progress_callback=download_progress)
-
-            async with self.assembly_slots:
-                self._active[job_id]["stage"] = "assembling"
-                self._active[job_id]["progress_text"] = "Combining video segments"
-                assembly_last_update = 0.0
-
-                async def assembly_progress(event: dict[str, Any]) -> None:
-                    nonlocal assembly_last_update
-                    now = time.monotonic()
-                    phase = str(event.get("phase") or "merging")
-                    current = int(event.get("current") or 0)
-                    total = int(event.get("total") or 0)
-                    if total <= 0:
-                        return
-                    if now - assembly_last_update < 3 and current < total:
-                        return
-                    percent = min(100.0, max(0.0, current / total * 100))
-                    if phase == "merging":
-                        detail = f"Combining segments · {percent:.1f}% · {current:,}/{total:,}"
-                    elif phase == "remuxing":
-                        detail = f"Remuxing MP4 · {percent:.1f}%"
-                    else:
-                        detail = f"Assembling MP4 · {percent:.1f}%"
-                    try:
-                        await status_message.edit_text(
-                            f"🧩 <b>{safe_title[:160]}</b>\n{detail}"
-                        )
-                    except Exception:
-                        log.debug("Assembly progress edit failed", exc_info=True)
-                    assembly_last_update = now
-
-                await status_message.edit_text(f"🧩 <b>{safe_title[:180]}</b>\nAssembling MP4…")
-                assembled = await self._worker(
-                    "assemble", url, job_dir, worker_env,
-                    progress_callback=assembly_progress
-                )
-                video_path = Path(str(assembled.get("path", ""))).resolve()
-                if not video_path.is_file() or video_path.stat().st_size <= 0:
-                    raise RuntimeError("Assembly did not produce a valid video file")
-
-                # The inspect worker and assemble worker each create a site instance.
-                # Prefer the final worker's thumbnail path, then fall back to inspect.
-                thumbnail = str(assembled.get("thumbnail") or thumbnail or "")
-                thumbnail_path = Path(thumbnail).expanduser() if thumbnail else None
-                if thumbnail_path is not None and not thumbnail_path.is_absolute():
-                    thumbnail_path = (job_dir / thumbnail_path).resolve()
-                if thumbnail_path is None or not thumbnail_path.is_file():
-                    thumbnail_path = None
-                    # Some site adapters return a relative path or use a generated
-                    # image filename. Find an actual image inside this job directory.
-                    for candidate in sorted(job_dir.rglob("*")):
-                        if (candidate.is_file() and candidate.suffix.lower() in
-                                {".jpg", ".jpeg", ".png", ".webp"}):
-                            thumbnail_path = candidate
-                            break
-                thumbnail = str(thumbnail_path) if thumbnail_path else ""
-
-            result: dict[str, Any] = {"title": title, "path": str(video_path)}
+                            log.debug("Assembly progress edit failed", exc_info=True)
+                        assembly_last_update = now
+    
+                    await status_message.edit_text(f"🧩 <b>{safe_title[:180]}</b>\nAssembling MP4…")
+                    assembled = await self._worker(
+                        "assemble", url, job_dir, worker_env,
+                        progress_callback=assembly_progress
+                    )
+                    video_path = Path(str(assembled.get("path", ""))).resolve()
+                    if not video_path.is_file() or video_path.stat().st_size <= 0:
+                        raise RuntimeError("Assembly did not produce a valid video file")
+    
+                    # The inspect worker and assemble worker each create a site instance.
+                    # Prefer the final worker's thumbnail path, then fall back to inspect.
+                    thumbnail = str(assembled.get("thumbnail") or thumbnail or "")
+                    thumbnail_path = Path(thumbnail).expanduser() if thumbnail else None
+                    if thumbnail_path is not None and not thumbnail_path.is_absolute():
+                        thumbnail_path = (job_dir / thumbnail_path).resolve()
+                    if thumbnail_path is None or not thumbnail_path.is_file():
+                        thumbnail_path = None
+                        # Some site adapters return a relative path or use a generated
+                        # image filename. Find an actual image inside this job directory.
+                        for candidate in sorted(job_dir.rglob("*")):
+                            if (candidate.is_file() and candidate.suffix.lower() in
+                                    {".jpg", ".jpeg", ".png", ".webp"}):
+                                thumbnail_path = candidate
+                                break
+                    thumbnail = str(thumbnail_path) if thumbnail_path else ""
+    
+                result: dict[str, Any] = {"title": title, "path": str(video_path)}
             async with self.upload_slots:
                 destination = str(self.worker_settings.get("upload_destination", "telegram")).lower()
                 if destination not in {"telegram", "filenext", "both"}:
