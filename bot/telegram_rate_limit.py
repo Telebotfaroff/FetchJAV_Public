@@ -43,11 +43,11 @@ class TelegramRateLimitMiddleware(BaseRequestMiddleware):
                     log.warning("Telegram chat %s is cooling down for %.1fs", chat_id, delay)
                     await asyncio.sleep(delay)
 
-                # Small per-chat spacing prevents bursts of edits/messages from
+                # Conservative per-chat spacing prevents bursts of edits/messages from
                 # concurrent download and Autopilot tasks.
                 elapsed = time.monotonic() - self._last_request.get(chat_id, 0.0)
-                if elapsed < 0.12:
-                    await asyncio.sleep(0.12 - elapsed)
+                if elapsed < 1.05:
+                    await asyncio.sleep(1.05 - elapsed)
 
                 try:
                     result = await make_request(bot, method)
