@@ -323,29 +323,42 @@ class FetchPipeline:
         client = await self._wzgram()
         thumb_path = None
         thumb = None
-        if thumbnail and Path(thumbnail).is_file():
-            try:
-                from PIL import Image
-                thumb_path = str(video_path.with_name(video_path.stem + "_telegram_thumb.jpg"))
-                def prepare_thumb():
-                    with Image.open(thumbnail) as source:
-                        source = source.convert("RGB")
-                        source.thumbnail((320, 320))
-                        source.save(thumb_path, format="JPEG", quality=82, optimize=True)
-                        if Path(thumb_path).stat().st_size > 190 * 1024:
-                            source.save(thumb_path, format="JPEG", quality=65, optimize=True)
-                await asyncio.to_thread(prepare_thumb)
-                if Path(thumb_path).is_file() and Path(thumb_path).stat().st_size <= 200 * 1024:
-                    thumb = thumb_path
-                else:
-                    Path(thumb_path).unlink(missing_ok=True)
-                    thumb_path = None
-            except Exception:
-                log.debug("Could not prepare Telegram thumbnail", exc_info=True)
-                if thumb_path:
-                    Path(thumb_path).unlink(missing_ok=True)
-                thumb_path = None
-                thumb = None
+        try:
+            # Generate the Telegram thumbnail from the final MP4, not the
+            # website poster. Telegram expects a small JPEG (max 320x320).
+            import imageio_ffmpeg
+            from PIL import Image
+            thumb_path = str(video_path.with_name(video_path.stem + "_telegram_thumb.jpg"))
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+            def prepare_thumb():
+                duration = max(0, int(metadata.get("duration") or 0))
+                seek = min(3, max(0, duration // 10))
+                command = [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", str(seek), "-i", str(video_path),
+                    "-map", "0:v:0", "-frames:v", "1",
+                    "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
+                    "-q:v", "3", thumb_path,
+                ]
+                proc = subprocess.run(command, capture_output=True, text=True, timeout=45)
+                if proc.returncode or not Path(thumb_path).is_file():
+                    raise RuntimeError((proc.stderr or "FFmpeg could not extract a thumbnail")[-300:])
+                with Image.open(thumb_path) as source:
+                    source = source.convert("RGB")
+                    source.thumbnail((320, 320))
+                    source.save(thumb_path, format="JPEG", quality=82, optimize=True)
+                    if Path(thumb_path).stat().st_size > 190 * 1024:
+                        source.save(thumb_path, format="JPEG", quality=65, optimize=True)
+                if Path(thumb_path).stat().st_size > 200 * 1024:
+                    raise RuntimeError("Generated Telegram thumbnail exceeds 200 KB")
+            await asyncio.to_thread(prepare_thumb)
+            thumb = thumb_path
+        except Exception:
+            log.warning("Could not generate Telegram video-frame thumbnail; Telegram will use its default preview", exc_info=True)
+            if thumb_path:
+                Path(thumb_path).unlink(missing_ok=True)
+            thumb_path = None
+            thumb = None
         started_at = time.monotonic()
         last_update = 0.0
         last_bytes = 0
