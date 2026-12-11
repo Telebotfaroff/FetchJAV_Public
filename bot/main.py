@@ -327,7 +327,7 @@ async def main() -> None:
             lines.extend(["", f"⏳ <b>PREPARING ({len(other)})</b>"])
             lines.extend(job_line(item, "Video") for item in other[:2])
         lines.extend(["", "<i>Auto-refresh: every 10 seconds · /auto status · /stopauto</i>"])
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     async def auto_status_updater(chat_id: int, state: dict) -> None:
         while state["running"]:
