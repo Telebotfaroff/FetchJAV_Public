@@ -421,7 +421,7 @@ async def main() -> None:
             try:
                 await safe_edit_text(
                     state["status_message"],
-                    "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\\n"
+                    "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\n"
                     f"📄 Pages: <b>{state['pages_scanned']}</b> · "
                     f"📥 Queued: <b>{state['queued']}</b> · "
                     f"✅ Done: <b>{state['completed']}</b> · ❌ Failed: <b>{state['failed']}</b>",
