@@ -526,7 +526,12 @@ class FetchPipeline:
                         if phase == "merging":
                             detail = f"Combining segments · {percent:.1f}% · {current:,}/{total:,}"
                         elif phase == "remuxing":
-                            detail = f"Remuxing MP4 · {percent:.1f}%"
+                            # Output-file size is not a reliable remux percentage:
+                            # FFmpeg's +faststart pass rewrites the MP4 after the
+                            # media copy has nearly finished. Show bytes as a heartbeat
+                            # instead of a misleading percentage that appears frozen.
+                            written_mb = current / (1024 * 1024)
+                            detail = f"Finalizing seekable MP4 · {written_mb:.0f} MB written"
                         else:
                             detail = f"Assembling MP4 · {percent:.1f}%"
                         try:
