@@ -330,15 +330,14 @@ async def main() -> None:
         return "\\n".join(lines)
 
     async def auto_status_updater(chat_id: int, state: dict) -> None:
-        last_text = ""
         while state["running"]:
             current = render_auto_status(chat_id, state)
-            if current != last_text:
-                try:
-                    await safe_edit_text(state["status_message"], current, parse_mode="HTML")
-                    last_text = current
-                except Exception:
-                    log.debug("Autopilot dashboard update failed", exc_info=True)
+            try:
+                # Keep the single dashboard fresh on a fixed 10-second cadence.
+                # safe_edit_text treats Telegram's "message is not modified" as a no-op.
+                await safe_edit_text(state["status_message"], current, parse_mode="HTML")
+            except Exception:
+                log.debug("Autopilot dashboard update failed", exc_info=True)
             try:
                 await asyncio.wait_for(state["stop_event"].wait(), timeout=10)
             except asyncio.TimeoutError:
@@ -431,6 +430,13 @@ async def main() -> None:
             except Exception:
                 log.debug("Could not finalize Autopilot dashboard", exc_info=True)
 
+    async def queryless_status_ack(message: Message) -> None:
+        # Keep /auto status from creating another dashboard/status message.
+        try:
+            await message.delete()
+        except Exception:
+            pass
+
     @dp.message(Command("auto"))
     async def auto_command(message: Message) -> None:
         if not is_allowed(message, settings):
@@ -443,10 +449,10 @@ async def main() -> None:
             if not state or not state["running"]:
                 await message.answer("Autopilot is stopped. Use /auto to start it.")
                 return
-            await message.answer(
-                f"🤖 Autopilot running · cycles {state['cycles']} · pages {state['pages_scanned']} · "
-                f"queued {state['queued']} · completed {state['completed']} · active {pipeline.active_count}"
+            await safe_edit_text(
+                state["status_message"], render_auto_status(chat_id, state), parse_mode="HTML"
             )
+            await queryless_status_ack(message)
             return
         if chat_id in auto_runs and auto_runs[chat_id]["running"]:
             await message.answer("Autopilot is already running. Use /auto status.")
