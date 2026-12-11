@@ -22,6 +22,14 @@ for (const key of ["BOT_TOKEN", "API_ID", "API_HASH"]) {
 
 const bot = new Bot(process.env.BOT_TOKEN);
 const uploader = new WzgramUploader();
+// Connect the persistent MTProto worker in the background during bot startup.
+// This removes first-upload connection/setup latency from the download pipeline.
+void uploader.start()
+  .then(() => console.log("[WZGram] Upload client preconnected and ready."))
+  .catch(error => console.error(
+    "[WZGram] Background warm-up failed; upload will retry on demand:",
+    error.message
+  ));
 const fileNext = new FileNextClient();
 const storage = resolve(process.env.DOWNLOAD_DIR || "./downloads");
 const savedWorkerSettings = await store.loadWorkerSettings();
@@ -619,7 +627,13 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
     "\n⏳ Waiting for a download worker…", { parse_mode: "HTML" }
   );
   const updateStatus = async message => {
-    if (autoState) { autoJob.status = message; await refreshAutoDashboard(autoState); }
+    if (autoState) {
+      autoJob.status = message;
+      // Never let the dashboard's 4-second progress throttle hide a real
+      // pipeline transition (especially READY -> UPLOAD / upload start).
+      const stageChanged = /PREPARING DOWNLOAD|WAITING FOR ASSEMBLY|ASSEMBLING MP4|FINALIZING VIDEO|VIDEO READY|PREPARING DELIVERY|TELEGRAM UPLOAD|TELEGRAM TRANSFER|FILENEXT UPLOAD|FILENEXT TRANSFER|COMPLETED|DELIVERY FAILED|CANCELLED|FAILED/i.test(message);
+      await refreshAutoDashboard(autoState, stageChanged);
+    }
     else if (bulkState) {
       if (bulkJob) {
         bulkJob.status = message;
@@ -798,6 +812,14 @@ async function downloadAndDeliver(ctx, taskId, { acknowledge = true, autoState =
         "📁 <b>File</b>\n<code>" + fileName + "</code>\n" +
         "🎯 <b>Destination</b>: " + (doTelegram && doFileNext ? "Telegram + FileNext" : doTelegram ? "Telegram" : "FileNext") + "\n\n" +
         "⏳ Preparing upload…");
+      // Establish MTProto before any optional Telegram splitting/probing work.
+      // The worker is also warmed at bot startup, so this should normally be instant.
+      if (doTelegram) {
+        const connectionStartedAt = Date.now();
+        await uploader.start();
+        console.log("[FetchJAV] MTProto upload client ready in " +
+          ((Date.now() - connectionStartedAt) / 1000).toFixed(2) + "s.");
+      }
       let split = null;
       try {
         // Split only for Telegram. FileNext always gets the untouched original video.
