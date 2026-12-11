@@ -282,6 +282,69 @@ async def main() -> None:
         "https://missav.ws/dm825/en/makers/Moody%27s",
     ]
 
+    class QuietAutoStatus:
+        """Suppress per-job edits; Autopilot owns one shared dashboard message."""
+        async def edit_text(self, *args, **kwargs):
+            return None
+
+    quiet_auto_status = QuietAutoStatus()
+
+    def render_auto_status(chat_id: int, state: dict) -> str:
+        active = [
+            item for item in pipeline._active.values()
+            if int(item.get("chat_id", 0)) == int(chat_id)
+        ]
+        downloading = [item for item in active if item.get("stage") == "downloading"]
+        uploading = [
+            item for item in active
+            if str(item.get("stage", "")).startswith(("telegram_upload", "filenext_upload"))
+        ]
+        other = [item for item in active if item not in downloading and item not in uploading]
+
+        def job_line(item: dict, fallback: str) -> str:
+            title = html.escape(str(item.get("title") or fallback)[:48])
+            detail = html.escape(str(item.get("progress_text") or item.get("stage") or "Working")[:90])
+            return f"• <b>{title}</b> — {detail}"
+
+        lines = [
+            "🤖 <b>FETCHJAV AUTOPILOT</b>",
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"{'🟢 Running' if state['running'] else '🛑 Stopping'} · Cycle <b>{state['cycles']}</b>",
+            f"📄 Scanned <b>{state['pages_scanned']}</b> pages · ♻️ Skipped <b>{state['duplicates']}</b> duplicates",
+            f"📥 Queued <b>{state['queued']}</b> · ✅ Done <b>{state['completed']}</b> · ❌ Failed <b>{state['failed']}</b>",
+            f"⚙️ Active <b>{len(active)}</b>/{pipeline.max_pending_jobs} · ⛔ Backpressure <b>{state['backpressure']}</b>",
+            "",
+            f"⬇️ <b>DOWNLOADING ({len(downloading)})</b>",
+        ]
+        lines.extend(job_line(item, "Video") for item in downloading[:3])
+        if not downloading:
+            lines.append("• Idle")
+        lines.extend(["", f"⬆️ <b>UPLOADING ({len(uploading)})</b>"])
+        lines.extend(job_line(item, "Video") for item in uploading[:3])
+        if not uploading:
+            lines.append("• Idle")
+        if other:
+            lines.extend(["", f"⏳ <b>PREPARING ({len(other)})</b>"])
+            lines.extend(job_line(item, "Video") for item in other[:2])
+        lines.extend(["", "<i>Auto-refresh: every 10 seconds · /auto status · /stopauto</i>"])
+        return "\\n".join(lines)
+
+    async def auto_status_updater(chat_id: int, state: dict) -> None:
+        last_text = ""
+        while state["running"]:
+            current = render_auto_status(chat_id, state)
+            if current != last_text:
+                try:
+                    await safe_edit_text(state["status_message"], current, parse_mode="HTML")
+                    last_text = current
+                except Exception:
+                    log.debug("Autopilot dashboard update failed", exc_info=True)
+            try:
+                await asyncio.wait_for(state["stop_event"].wait(), timeout=10)
+            except asyncio.TimeoutError:
+                continue
+            break
+
     async def run_auto(chat_id: int, state: dict) -> None:
         from M3U8Sites.SiteMissAV import MissAVBrowser
         try:
@@ -312,41 +375,26 @@ async def main() -> None:
                         if pipeline.active_count >= pipeline.max_pending_jobs:
                             state["backpressure"] += 1
                             break
-                        title = str(entry.get("title") or code)[:100]
-                        status = await bot.send_message(chat_id, "🤖 Auto queued: " + html.escape(title))
-                        async def run_entry(video_url=url, status_message=status):
+
+                        async def run_entry(video_url=url, video_title=str(entry.get("title") or code)[:120]):
                             try:
                                 await pipeline.fetch_and_deliver(
-                                    url=video_url, chat_id=chat_id, status_message=status_message
+                                    url=video_url, chat_id=chat_id,
+                                    status_message=quiet_auto_status,
                                 )
                                 state["completed"] += 1
                             except Exception:
                                 state["failed"] += 1
                                 log.exception("Auto mode video failed: %s", video_url)
+
                         asyncio.create_task(run_entry())
                         queued_this_cycle += 1
                         state["queued"] += 1
                         await asyncio.sleep(0.12)
                     state["cycles"] += 1
-                    await state["status_message"].edit_text(
-                        "🤖 <b>FETCHJAV AUTOPILOT</b>\n"
-                        "━━━━━━━━━━━━━━━━━━━━\n"
-                        f"🟢 Running · Cycles: <b>{state['cycles']}</b>\n"
-                        f"📄 Pages scanned: <b>{state['pages_scanned']}</b>\n"
-                        f"♻️ Duplicates skipped: <b>{state['duplicates']}</b>\n"
-                        f"📥 Queued: <b>{state['queued']}</b> · ✅ Completed: <b>{state['completed']}</b>\n"
-                        f"❌ Failed: <b>{state['failed']}</b> · 🛑 Backpressure stops: <b>{state['backpressure']}</b>\n"
-                        f"⚙️ Active jobs: <b>{pipeline.active_count}/{pipeline.max_pending_jobs}</b>\n\n"
-                        "Use /auto status or /stopauto."
-                    )
                 except Exception as exc:
                     log.exception("Auto mode listing scan failed")
-                    try:
-                        await state["status_message"].edit_text(
-                            "⚠️ <b>Autopilot scan failed</b>\n" + html.escape(str(exc)[:500])
-                        )
-                    except Exception:
-                        pass
+                    state["last_error"] = str(exc)[:180]
                 if not state["running"]:
                     break
                 if len(state["seen"]) > 5000:
@@ -362,16 +410,26 @@ async def main() -> None:
                     break
         finally:
             state["running"] = False
+            state["stop_event"].set()
+            updater = state.get("status_task")
+            if updater and updater is not asyncio.current_task():
+                updater.cancel()
+                try:
+                    await updater
+                except asyncio.CancelledError:
+                    pass
             auto_runs.pop(chat_id, None)
             try:
-                await state["status_message"].edit_text(
-                    "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\n"
-                    f"📄 Pages scanned: <b>{state['pages_scanned']}</b> · "
+                await safe_edit_text(
+                    state["status_message"],
+                    "🛑 <b>FETCHJAV AUTOPILOT STOPPED</b>\\n"
+                    f"📄 Pages: <b>{state['pages_scanned']}</b> · "
                     f"📥 Queued: <b>{state['queued']}</b> · "
-                    f"✅ Completed: <b>{state['completed']}</b>"
+                    f"✅ Done: <b>{state['completed']}</b> · ❌ Failed: <b>{state['failed']}</b>",
+                    parse_mode="HTML",
                 )
             except Exception:
-                pass
+                log.debug("Could not finalize Autopilot dashboard", exc_info=True)
 
     @dp.message(Command("auto"))
     async def auto_command(message: Message) -> None:
@@ -398,8 +456,11 @@ async def main() -> None:
             "running": True, "status_message": status, "cycles": 0, "pages_scanned": 0,
             "duplicates": 0, "queued": 0, "completed": 0, "failed": 0,
             "backpressure": 0, "seen": set(), "stop_event": asyncio.Event(),
+            "last_error": "",
         }
         auto_runs[chat_id] = state
+        state["status_task"] = asyncio.create_task(auto_status_updater(chat_id, state))
+        await safe_edit_text(status, render_auto_status(chat_id, state), parse_mode="HTML")
         asyncio.create_task(run_auto(chat_id, state))
 
     @dp.message(Command("stopauto"))
