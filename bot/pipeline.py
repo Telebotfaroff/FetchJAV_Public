@@ -378,7 +378,7 @@ class FetchPipeline:
                              thumb_task: asyncio.Task | None = None) -> int | None:
         handoff_started = time.monotonic()
         client = await self._wzgram()
-        thumb_path = await thumb_task if thumb_task is not None else await self._prepare_telegram_thumbnail(video_path, metadata)
+        thumb_path = await thumb_task if thumb_task is not None else await self._prepare_telegram_thumbnail(video_path, metadata, thumbnail)
         thumb = thumb_path
         log.info("Telegram upload handoff prepared in %.2fs (MTProto ready, thumbnail %s)",
                  time.monotonic() - handoff_started, "ready" if thumb else "fallback")
