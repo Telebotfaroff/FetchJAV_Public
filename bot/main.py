@@ -1256,14 +1256,9 @@ async def main() -> None:
         if not is_allowed(message, settings):
             return
         await message.answer(
-            "<b>FETCHJAV · PYTHON EDITION</b>\n"
-            "/start — Open bot\n"
-            "/fetch URL — Download and deliver a video\n"
-            "/search CODE — Search MissAV by code or prefix\n"
-            "/browse URL — Scan a MissAV listing\n"
-            "/auto — Start MissAV autopilot (parallel)\n/auto serial — One video: download → assemble → upload → next\n/auto parallel — Process multiple videos concurrently\n/auto status — Show autopilot status\n/stopauto — Stop autopilot\n"
-            "/status — Runtime status\n/cancel — Cancel active jobs\n"
-            "/settings — Configure delivery and workers\n/setdumpchannel ID — Set Telegram dump channel\n/setfilenextchat ID — Set FileNext card channel"
+            "<b>FETCHJAV CONTROL CENTER</b>\nChoose a category below to access every bot feature.",
+            parse_mode="HTML",
+            reply_markup=main_menu_markup(),
         )
 
 
