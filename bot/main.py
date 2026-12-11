@@ -310,6 +310,7 @@ async def main() -> None:
             "🤖 <b>FETCHJAV AUTOPILOT</b>",
             "━━━━━━━━━━━━━━━━━━━━",
             f"{'🟢 Running' if state['running'] else '🛑 Stopping'} · Cycle <b>{state['cycles']}</b>",
+            f"🔁 Mode: <b>{'Sequential' if state.get('mode') == 'serial' else 'Parallel'}</b>",
             f"📄 Scanned <b>{state['pages_scanned']}</b> pages · ♻️ Skipped <b>{state['duplicates']}</b> duplicates",
             f"📥 Queued <b>{state['queued']}</b> · ✅ Done <b>{state['completed']}</b> · ❌ Failed <b>{state['failed']}</b>",
             f"⚙️ Active <b>{len(active)}</b>/{pipeline.max_pending_jobs} · ⛔ Backpressure <b>{state['backpressure']}</b>",
@@ -386,10 +387,15 @@ async def main() -> None:
                                 state["failed"] += 1
                                 log.exception("Auto mode video failed: %s", video_url)
 
-                        asyncio.create_task(run_entry())
                         queued_this_cycle += 1
                         state["queued"] += 1
-                        await asyncio.sleep(0.12)
+                        if state.get("mode") == "serial":
+                            # Wait for download, assembly, and upload to finish
+                            # before starting the next Autopilot video.
+                            await run_entry()
+                        else:
+                            asyncio.create_task(run_entry())
+                            await asyncio.sleep(0.12)
                     state["cycles"] += 1
                 except Exception as exc:
                     log.exception("Auto mode listing scan failed")
@@ -437,7 +443,15 @@ async def main() -> None:
             return
         chat_id = message.chat.id
         args = (message.text or "").split(maxsplit=1)
-        if len(args) > 1 and args[1].strip().lower() == "status":
+        requested_mode = args[1].strip().lower() if len(args) > 1 else "parallel"
+        if requested_mode not in {"status", "serial", "parallel"}:
+            await message.answer(
+                "Usage: <code>/auto</code> (parallel) · <code>/auto serial</code> · "
+                "<code>/auto parallel</code> · <code>/auto status</code>",
+                parse_mode="HTML",
+            )
+            return
+        if requested_mode == "status":
             state = auto_runs.get(chat_id)
             if not state or not state["running"]:
                 await message.answer("Autopilot is stopped. Use /auto to start it.")
@@ -451,7 +465,7 @@ async def main() -> None:
             return
         status = await message.answer("🤖 <b>FETCHJAV AUTOPILOT</b>\nStarting MissAV listing scans…")
         state = {
-            "running": True, "status_message": status, "cycles": 0, "pages_scanned": 0,
+            "running": True, "mode": requested_mode, "status_message": status, "cycles": 0, "pages_scanned": 0,
             "duplicates": 0, "queued": 0, "completed": 0, "failed": 0,
             "backpressure": 0, "seen": set(), "stop_event": asyncio.Event(),
             "last_error": "",
@@ -472,7 +486,7 @@ async def main() -> None:
             return
         state["running"] = False
         state["stop_event"].set()
-        await message.answer("🛑 Autopilot will stop after the current listing scan. Queued jobs will finish.")
+        await message.answer("🛑 Autopilot will stop after the current video finishes. Already-started jobs will finish.")
 
 
     listing_batches: dict[str, dict] = {}
