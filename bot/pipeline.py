@@ -316,20 +316,16 @@ class FetchPipeline:
         amount = f"{size(current)} / {size(total)}" if total > 0 else size(current)
         return f"{percent:.1f}% · {amount} · {size(int(speed))}/s"
 
-    async def _send_telegram(self, video_path: Path, caption: str, thumbnail: str,
-                             metadata: dict[str, Any], chat_id: int,
-                             status_message=None, progress_label: str = "Telegram upload",
-                             activity: dict[str, Any] | None = None) -> int | None:
-        client = await self._wzgram()
-        thumb_path = None
-        thumb = None
+    async def _prepare_telegram_thumbnail(self, video_path: Path,
+                                           metadata: dict[str, Any]) -> str | None:
+        """Extract and compress a Telegram-sized frame without blocking the event loop."""
+        started = time.monotonic()
+        thumb_path = str(video_path.with_name(video_path.stem + "_telegram_thumb.jpg"))
         try:
-            # Generate the Telegram thumbnail from the final MP4, not the
-            # website poster. Telegram expects a small JPEG (max 320x320).
             import imageio_ffmpeg
             from PIL import Image
-            thumb_path = str(video_path.with_name(video_path.stem + "_telegram_thumb.jpg"))
             ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+
             def prepare_thumb():
                 duration = max(0, int(metadata.get("duration") or 0))
                 seek = min(3, max(0, duration // 10))
@@ -338,7 +334,7 @@ class FetchPipeline:
                     "-ss", str(seek), "-i", str(video_path),
                     "-map", "0:v:0", "-frames:v", "1",
                     "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
-                    "-q:v", "3", thumb_path,
+                    "-q:v", "4", thumb_path,
                 ]
                 proc = subprocess.run(command, capture_output=True, text=True, timeout=45)
                 if proc.returncode or not Path(thumb_path).is_file():
@@ -346,19 +342,33 @@ class FetchPipeline:
                 with Image.open(thumb_path) as source:
                     source = source.convert("RGB")
                     source.thumbnail((320, 320))
-                    source.save(thumb_path, format="JPEG", quality=82, optimize=True)
-                    if Path(thumb_path).stat().st_size > 190 * 1024:
-                        source.save(thumb_path, format="JPEG", quality=65, optimize=True)
+                    # Avoid Pillow's expensive optimize pass; Telegram only needs
+                    # a small JPEG thumbnail, not maximum compression.
+                    source.save(thumb_path, format="JPEG", quality=80)
+                if Path(thumb_path).stat().st_size > 200 * 1024:
+                    with Image.open(thumb_path) as source:
+                        source.convert("RGB").save(thumb_path, format="JPEG", quality=65)
                 if Path(thumb_path).stat().st_size > 200 * 1024:
                     raise RuntimeError("Generated Telegram thumbnail exceeds 200 KB")
             await asyncio.to_thread(prepare_thumb)
-            thumb = thumb_path
+            log.info("Telegram thumbnail prepared in %.2fs", time.monotonic() - started)
+            return thumb_path
         except Exception:
             log.warning("Could not generate Telegram video-frame thumbnail; Telegram will use its default preview", exc_info=True)
-            if thumb_path:
-                Path(thumb_path).unlink(missing_ok=True)
-            thumb_path = None
-            thumb = None
+            Path(thumb_path).unlink(missing_ok=True)
+            return None
+
+    async def _send_telegram(self, video_path: Path, caption: str, thumbnail: str,
+                             metadata: dict[str, Any], chat_id: int,
+                             status_message=None, progress_label: str = "Telegram upload",
+                             activity: dict[str, Any] | None = None,
+                             thumb_task: asyncio.Task | None = None) -> int | None:
+        handoff_started = time.monotonic()
+        client = await self._wzgram()
+        thumb_path = await thumb_task if thumb_task is not None else await self._prepare_telegram_thumbnail(video_path, metadata)
+        thumb = thumb_path
+        log.info("Telegram upload handoff prepared in %.2fs (MTProto ready, thumbnail %s)",
+                 time.monotonic() - handoff_started, "ready" if thumb else "fallback")
         started_at = time.monotonic()
         last_update = 0.0
         last_bytes = 0
@@ -435,6 +445,7 @@ class FetchPipeline:
         video_path: Path | None = None
         keep_job_dir = False
         mtproto_warmup: asyncio.Task | None = None
+        telegram_thumb_task: asyncio.Task | None = None
         try:
             job_dir.mkdir(parents=True, exist_ok=True)
             # Connect WZGram during the download/remux work so cold MTProto
@@ -551,7 +562,15 @@ class FetchPipeline:
                                 thumbnail_path = candidate
                                 break
                     thumbnail = str(thumbnail_path) if thumbnail_path else ""
-    
+
+                    # Start frame extraction immediately after remux. It runs in
+                    # parallel with waiting for an upload slot and Telegram setup.
+                    if destination_hint in {"telegram", "both"}:
+                        telegram_thumb_task = asyncio.create_task(
+                            self._prepare_telegram_thumbnail(video_path, assembled),
+                            name=f"telegram-thumb-{job_id}",
+                        )
+
                 result: dict[str, Any] = {"title": title, "path": str(video_path)}
             async with self.upload_slots:
                 destination = str(self.worker_settings.get("upload_destination", "telegram")).lower()
@@ -610,6 +629,7 @@ class FetchPipeline:
                                 part_metadata, int(dump_channel), status_message,
                                 f"{safe_title[:110]} · {upload_label}",
                                 activity=self._active[job_id],
+                                thumb_task=telegram_thumb_task if part_number == 1 else None,
                             )
                             if message_id is not None:
                                 message_ids.append(message_id)
@@ -751,6 +771,17 @@ class FetchPipeline:
             )
             raise
         finally:
+            if telegram_thumb_task is not None:
+                if not telegram_thumb_task.done():
+                    telegram_thumb_task.cancel()
+                try:
+                    thumb_result = await telegram_thumb_task
+                    if thumb_result:
+                        Path(thumb_result).unlink(missing_ok=True)
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    log.debug("Telegram thumbnail preparation ended during cleanup", exc_info=True)
             if mtproto_warmup is not None:
                 if not mtproto_warmup.done():
                     mtproto_warmup.cancel()
