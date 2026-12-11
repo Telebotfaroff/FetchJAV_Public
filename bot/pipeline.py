@@ -421,8 +421,14 @@ class FetchPipeline:
         }
         video_path: Path | None = None
         keep_job_dir = False
+        mtproto_warmup: asyncio.Task | None = None
         try:
             job_dir.mkdir(parents=True, exist_ok=True)
+            # Connect WZGram during the download/remux work so cold MTProto
+            # startup does not delay the first byte of the Telegram upload.
+            destination_hint = str(self.worker_settings.get("upload_destination", "telegram")).lower()
+            if destination_hint in {"telegram", "both"}:
+                mtproto_warmup = asyncio.create_task(self._wzgram(), name=f"wzgram-warmup-{job_id}")
             # Apply backpressure before creating segment files. With the default
             # assembly_workers=1, only one video can be downloading OR assembling;
             # the next Autopilot job waits until assembly finishes, avoiding a pile
@@ -552,6 +558,10 @@ class FetchPipeline:
                     message_ids: list[int] = []
                     result["telegram_message_ids"] = message_ids
                     try:
+                        # Await the connection started during download/remux. _send_telegram
+                        # will then reuse the already-connected MTProto client.
+                        if mtproto_warmup is not None:
+                            await mtproto_warmup
                         self._active[job_id]["stage"] = "telegram_upload"
                         await status_message.edit_text(f"☁️ <b>{safe_title[:180]}</b>\nPreparing Telegram upload…")
                         telegram_parts = await self._prepare_telegram_parts(video_path, assembled, job_dir)
@@ -728,6 +738,14 @@ class FetchPipeline:
             )
             raise
         finally:
+            if mtproto_warmup is not None and not mtproto_warmup.done():
+                mtproto_warmup.cancel()
+                try:
+                    await mtproto_warmup
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    log.debug("WZGram warm-up ended during job cleanup", exc_info=True)
             self._active.pop(job_id, None)
             self._reserved_urls.discard(canonical)
             if keep_job_dir:
