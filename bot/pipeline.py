@@ -738,13 +738,16 @@ class FetchPipeline:
             )
             raise
         finally:
-            if mtproto_warmup is not None and not mtproto_warmup.done():
-                mtproto_warmup.cancel()
+            if mtproto_warmup is not None:
+                if not mtproto_warmup.done():
+                    mtproto_warmup.cancel()
                 try:
                     await mtproto_warmup
                 except asyncio.CancelledError:
                     pass
                 except Exception:
+                    # A warm-up failure is surfaced by the Telegram delivery path;
+                    # consume it here too when the job failed before reaching upload.
                     log.debug("WZGram warm-up ended during job cleanup", exc_info=True)
             self._active.pop(job_id, None)
             self._reserved_urls.discard(canonical)
