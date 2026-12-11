@@ -314,7 +314,8 @@ class FetchPipeline:
 
     async def _send_telegram(self, video_path: Path, caption: str, thumbnail: str,
                              metadata: dict[str, Any], chat_id: int,
-                             status_message=None, progress_label: str = "Telegram upload") -> int | None:
+                             status_message=None, progress_label: str = "Telegram upload",
+                             activity: dict[str, Any] | None = None) -> int | None:
         client = await self._wzgram()
         thumb_path = None
         thumb = None
@@ -352,8 +353,10 @@ class FetchPipeline:
             elapsed = max(0.001, now - last_sample_at)
             speed = max(0.0, (current - last_bytes) / elapsed)
             complete = total > 0 and current >= total
+            line = self._progress_line(current, total, speed)
+            if activity is not None:
+                activity["progress_text"] = line
             if status_message is not None and (complete or now - last_update >= 3):
-                line = self._progress_line(current, total, speed)
                 try:
                     await status_message.edit_text(
                         f"☁️ <b>{html.escape(progress_label[:150])}</b>\n"
@@ -408,7 +411,10 @@ class FetchPipeline:
             self._reserved_urls.add(canonical)
         job_id = f"{chat_id}:{asyncio.get_running_loop().time():.6f}"
         job_dir = self.storage / job_id.replace(":", "_")
-        self._active[job_id] = {"url": url, "stage": "queued", "directory": str(job_dir), "chat_id": chat_id, "task": asyncio.current_task()}
+        self._active[job_id] = {
+            "url": url, "stage": "queued", "title": code, "progress_text": "Waiting for a worker",
+            "directory": str(job_dir), "chat_id": chat_id, "task": asyncio.current_task(),
+        }
         video_path: Path | None = None
         keep_job_dir = False
         try:
@@ -420,6 +426,8 @@ class FetchPipeline:
                 title = str(info.get("title") or "FetchJAV video")
                 display_title = await _english_title(title)
                 safe_title = html.escape(display_title or title)
+                self._active[job_id]["title"] = display_title or title
+                self._active[job_id]["progress_text"] = "Preparing download"
                 thumbnail = str(info.get("thumbnail") or "")
                 worker_env = {
                     "RESOLUTION": str(quality or self.worker_settings.get("default_quality", "highest")),
@@ -436,6 +444,12 @@ class FetchPipeline:
                     current = int(event.get("current") or 0)
                     total = int(event.get("total") or 0)
                     speed = float(event.get("speed") or 0)
+                    if total > 0:
+                        percent_now = min(100.0, max(0.0, current / total * 100))
+                        self._active[job_id]["progress_text"] = (
+                            f"{percent_now:.1f}% · {current:,}/{total:,} segments · "
+                            f"{max(0.0, speed) / (1024 * 1024):.1f} MB/s"
+                        )
                     if total > 0 and (now - download_last_update >= 3 or current >= total):
                         percent = min(100.0, max(0.0, current / total * 100))
                         speed_mb = max(0.0, speed) / (1024 * 1024)
@@ -454,6 +468,7 @@ class FetchPipeline:
 
             async with self.assembly_slots:
                 self._active[job_id]["stage"] = "assembling"
+                self._active[job_id]["progress_text"] = "Combining video segments"
                 assembly_last_update = 0.0
 
                 async def assembly_progress(event: dict[str, Any]) -> None:
@@ -542,6 +557,9 @@ class FetchPipeline:
                                            (part_path.stat().st_size / video_path.stat().st_size))
                                 )
                             self._active[job_id]["stage"] = f"telegram_upload_{part_number}_of_{total_parts}"
+                            self._active[job_id]["progress_text"] = (
+                                f"Preparing Telegram part {part_number}/{total_parts}"
+                            )
                             upload_label = (
                                 f"Part {part_number}/{total_parts}" if total_parts > 1
                                 else "Telegram video upload"
@@ -556,7 +574,8 @@ class FetchPipeline:
                             message_id = await self._send_telegram(
                                 part_path, part_caption, thumbnail if part_number == 1 else "",
                                 part_metadata, int(dump_channel), status_message,
-                                f"{safe_title[:110]} · {upload_label}"
+                                f"{safe_title[:110]} · {upload_label}",
+                                activity=self._active[job_id],
                             )
                             if message_id is not None:
                                 message_ids.append(message_id)
@@ -601,6 +620,7 @@ class FetchPipeline:
                             elapsed = max(0.001, now - filenext_last_sample)
                             speed = max(0.0, (current - filenext_last_bytes) / elapsed)
                             line = self._progress_line(current, total, speed)
+                            self._active[job_id]["progress_text"] = line
                             try:
                                 await status_message.edit_text(
                                     f"☁️ <b>{safe_title[:150]}</b>\nFileNext upload · {line}"
