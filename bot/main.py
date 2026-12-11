@@ -123,6 +123,44 @@ async def main() -> None:
     pipeline = FetchPipeline(settings, worker_settings, bot, store)
     preview_sessions: dict[str, dict] = {}
     pending_file_next_keys: set[int] = set()
+    menu_inputs: dict[int, str] = {}
+
+    def main_menu_markup() -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬇️ Download", callback_data="menu:download"),
+             InlineKeyboardButton(text="🔎 Search", callback_data="menu:search")],
+            [InlineKeyboardButton(text="📄 Browse listings", callback_data="menu:browse"),
+             InlineKeyboardButton(text="🤖 Autopilot", callback_data="menu:auto")],
+            [InlineKeyboardButton(text="📊 Runtime status", callback_data="menu:status"),
+             InlineKeyboardButton(text="⚙️ Settings", callback_data="menu:settings")],
+            [InlineKeyboardButton(text="📡 Channels", callback_data="menu:channels"),
+             InlineKeyboardButton(text="🛠 Jobs & controls", callback_data="menu:jobs")],
+            [InlineKeyboardButton(text="ℹ️ Help", callback_data="menu:help")],
+        ])
+
+    def category_markup(category: str) -> InlineKeyboardMarkup:
+        rows = []
+        if category == "auto":
+            rows = [
+                [InlineKeyboardButton(text="▶️ Sequential · one at a time", callback_data="menu:auto_serial")],
+                [InlineKeyboardButton(text="⚡ Parallel · concurrent", callback_data="menu:auto_parallel")],
+                [InlineKeyboardButton(text="📊 Auto status", callback_data="menu:auto_status"),
+                 InlineKeyboardButton(text="⏹ Stop Auto", callback_data="menu:auto_stop")],
+            ]
+        elif category == "channels":
+            rows = [
+                [InlineKeyboardButton(text="📨 Set Telegram dump channel", callback_data="menu:dumpchannel")],
+                [InlineKeyboardButton(text="☁️ Set FileNext card channel", callback_data="menu:filenextchat")],
+            ]
+        elif category == "jobs":
+            rows = [
+                [InlineKeyboardButton(text="📊 Runtime status", callback_data="menu:status")],
+                [InlineKeyboardButton(text="🛑 Cancel active jobs", callback_data="menu:cancel")],
+                [InlineKeyboardButton(text="⏹ Stop Autopilot", callback_data="menu:auto_stop")],
+            ]
+        rows.append([InlineKeyboardButton(text="‹ Main menu", callback_data="menu:home")])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
 
     async def inspect_video(message: Message, url: str) -> None:
         status = await message.answer("🔎 <b>FETCHJAV</b>\nInspecting video page and available qualities…")
@@ -206,6 +244,75 @@ async def main() -> None:
         if not is_allowed(message, settings):
             return
         raw = (message.text or "").strip()
+        user_id = message.from_user.id if message.from_user else 0
+        menu_action = menu_inputs.pop(user_id, None)
+        if menu_action:
+            if menu_action == "fetch":
+                if supported_video_url(raw):
+                    await inspect_video(message, raw)
+                else:
+                    await message.answer("Send a valid JableTV or MissAV video URL.")
+                return
+            if menu_action == "search":
+                if not raw:
+                    await message.answer("Send a video code or prefix.")
+                    return
+                status = await message.answer("🔎 Searching MissAV…")
+                try:
+                    from M3U8Sites.SiteMissAV import MissAVBrowser
+                    result = await asyncio.to_thread(
+                        MissAVBrowser.fetch_all_pages,
+                        f"https://missav.ai/search/{quote(raw, safe='')}",
+                        max_pages=30, delay=0.2, request_timeout=12,
+                    )
+                    await status.delete()
+                    await open_listing(message, raw, result.get("videos", []))
+                except Exception as exc:
+                    await safe_edit_text(status, "❌ Search failed: " + html.escape(str(exc)[:400]))
+                return
+            if menu_action == "browse":
+                parsed = urlparse(raw)
+                if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() not in {"missav.ai", "missav.ws"}:
+                    await message.answer("Send a valid MissAV listing URL.")
+                    return
+                status = await message.answer("📄 Scanning MissAV listing…")
+                try:
+                    from M3U8Sites.SiteMissAV import MissAVBrowser
+                    result = await asyncio.to_thread(
+                        MissAVBrowser.fetch_all_pages, raw,
+                        max_pages=50, delay=0.2, request_timeout=12,
+                    )
+                    await status.delete()
+                    await open_listing(message, raw, result.get("videos", []))
+                except Exception as exc:
+                    await safe_edit_text(status, "❌ Listing scan failed: " + html.escape(str(exc)[:400]))
+                return
+            if menu_action in {"dumpchannel", "filenextchat"}:
+                command = "setdumpchannel" if menu_action == "dumpchannel" else "setfilenextchat"
+                if raw.lower() != "off" and not raw.lstrip("-").isdigit():
+                    await message.answer("Send a numeric Telegram channel ID or <code>off</code>.", parse_mode="HTML")
+                    return
+                value = raw.lower() if raw.lower() == "off" else raw
+                setting_key = "dump_channel" if menu_action == "dumpchannel" else "filenext_chat"
+                try:
+                    if value != "off":
+                        target = await bot.get_chat(value)
+                        member = await bot.get_chat_member(target.id, (await bot.get_me()).id)
+                        if getattr(member.status, "value", str(member.status)) not in {"administrator", "creator"}:
+                            await message.answer("❌ The bot must be an administrator in that channel.")
+                            return
+                        value = str(target.id)
+                    await store.save_worker_settings({
+                        setting_key: value,
+                        "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                    })
+                    worker_settings[setting_key] = value
+                    await pipeline.update_worker_settings({setting_key: value})
+                    await message.answer("✅ Channel setting saved: <code>" + html.escape(value) + "</code>", parse_mode="HTML")
+                except Exception:
+                    log.exception("Menu channel setting failed")
+                    await message.answer("❌ Could not save channel setting.")
+                return
         if message.from_user and message.from_user.id in pending_file_next_keys:
             pending_file_next_keys.discard(message.from_user.id)
             keys = [value.strip() for value in raw.replace(";", ",").replace("\n", ",").split(",") if value.strip()]
@@ -238,11 +345,12 @@ async def main() -> None:
             await message.answer("Access denied.")
             return
         await message.answer(
-            "🎬 <b>FETCHJAV · PYTHON EDITION</b>\n"
+            "🎬 <b>FETCHJAV CONTROL CENTER</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "🟢 Bot is online.\n"
-            "Sources: JableTV / MissAV\n"
-            "Use /fetch URL, /search CODE, or /browse LISTING_URL."
+            "🟢 Bot is online · Sources: JableTV / MissAV\n\n"
+            "Choose a category below to access bot features.",
+            parse_mode="HTML",
+            reply_markup=main_menu_markup(),
         )
 
     @dp.message(Command("fetch"))
@@ -710,6 +818,128 @@ async def main() -> None:
     @dp.callback_query()
     async def listing_callbacks(query: CallbackQuery) -> None:
         data = query.data or ""
+        if data.startswith("menu:"):
+            if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
+                await query.answer("Access denied.", show_alert=True)
+                return
+            action = data.split(":", 1)[1]
+            user_id = query.from_user.id
+            if action == "home":
+                await query.answer()
+                await query.message.edit_text(
+                    "🎬 <b>FETCHJAV CONTROL CENTER</b>\n━━━━━━━━━━━━━━━━━━━━\nChoose a category:",
+                    parse_mode="HTML", reply_markup=main_menu_markup(),
+                )
+                return
+            if action in {"download", "search", "browse", "dumpchannel", "filenextchat"}:
+                menu_inputs[user_id] = action
+                prompts = {
+                    "download": "Send the JableTV or MissAV video URL to inspect.",
+                    "search": "Send a MissAV video code or prefix to search.",
+                    "browse": "Send a MissAV listing URL to scan.",
+                    "dumpchannel": "Send the Telegram dump channel ID, or <code>off</code>.",
+                    "filenextchat": "Send the FileNext link-card channel ID, or <code>off</code>.",
+                }
+                await query.answer()
+                await query.message.answer(prompts[action], parse_mode="HTML")
+                return
+            if action in {"auto"}:
+                await query.answer()
+                await query.message.edit_text(
+                    "🤖 <b>AUTOPILOT</b>\nChoose how videos should be processed:",
+                    parse_mode="HTML", reply_markup=category_markup("auto"),
+                )
+                return
+            if action == "channels" or action == "jobs":
+                await query.answer()
+                await query.message.edit_text(
+                    ("📡 <b>CHANNEL MANAGEMENT</b>" if action == "channels" else "🛠 <b>JOBS & CONTROLS</b>"),
+                    parse_mode="HTML", reply_markup=category_markup(action),
+                )
+                return
+            if action in {"auto_serial", "auto_parallel"}:
+                chat_id = query.message.chat.id
+                if chat_id in auto_runs and auto_runs[chat_id]["running"]:
+                    await query.answer("Autopilot is already running.", show_alert=True)
+                    return
+                mode = "serial" if action == "auto_serial" else "parallel"
+                status_message = await query.message.answer("🤖 <b>Starting Autopilot…</b>", parse_mode="HTML")
+                state = {
+                    "running": True, "mode": mode, "status_message": status_message,
+                    "cycles": 0, "pages_scanned": 0, "duplicates": 0, "queued": 0,
+                    "completed": 0, "failed": 0, "backpressure": 0, "seen": set(),
+                    "stop_event": asyncio.Event(), "last_error": "",
+                }
+                auto_runs[chat_id] = state
+                state["status_task"] = asyncio.create_task(auto_status_updater(chat_id, state))
+                await safe_edit_text(status_message, render_auto_status(chat_id, state), parse_mode="HTML")
+                asyncio.create_task(run_auto(chat_id, state))
+                await query.answer("Autopilot started.")
+                return
+            if action == "auto_status":
+                state = auto_runs.get(query.message.chat.id)
+                if not state or not state.get("running"):
+                    await query.answer("Autopilot is stopped.", show_alert=True)
+                    return
+                await query.answer()
+                await safe_edit_text(state["status_message"], render_auto_status(query.message.chat.id, state), parse_mode="HTML")
+                return
+            if action == "auto_stop":
+                state = auto_runs.get(query.message.chat.id)
+                if not state or not state.get("running"):
+                    await query.answer("Autopilot is not running.")
+                    return
+                state["running"] = False
+                state["stop_event"].set()
+                await query.answer("Will stop after the current scan/video.")
+                return
+            if action == "status":
+                await query.answer()
+                await query.message.answer(
+                    "📊 <b>FETCHJAV RUNTIME</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                    f"⬇️ Download: <b>{worker_settings['download_workers']}/3</b>\n"
+                    f"🧩 Assembly: <b>{worker_settings['assembly_workers']}/3</b>\n"
+                    f"⬆️ Upload: <b>{worker_settings['upload_workers']}/3</b>\n"
+                    f"🧵 Segments/video: <b>{worker_settings['segment_workers']}/16</b>\n"
+                    f"🎞 Quality: <b>{worker_settings['default_quality']}</b>\n"
+                    f"🤖 Autopilot: <b>{'Running' if auto_runs.get(query.message.chat.id, {}).get('running') else 'Stopped'}</b>\n"
+                    f"⚙️ Active jobs: <b>{pipeline.active_count}/{pipeline.max_pending_jobs}</b>",
+                    parse_mode="HTML", reply_markup=main_menu_markup(),
+                )
+                return
+            if action == "settings":
+                await query.answer()
+                await query.message.edit_text(settings_text("home"), parse_mode="HTML", reply_markup=settings_markup("home"))
+                return
+            if action == "cancel":
+                auto_state = auto_runs.get(query.message.chat.id)
+                if auto_state:
+                    auto_state["running"] = False
+                    auto_state["stop_event"].set()
+                cancelled = pipeline.cancel_for_chat(query.message.chat.id)
+                await query.answer("Cancellation requested.")
+                await query.message.answer(
+                    f"🛑 Cancellation requested. Jobs cancelled: {cancelled}.",
+                    reply_markup=main_menu_markup(),
+                )
+                return
+            if action == "help":
+                await query.answer()
+                await query.message.edit_text(
+                    "<b>FETCHJAV HELP</b>\n\n"
+                    "⬇️ Download: send a video URL\n"
+                    "🔎 Search: search by code or prefix\n"
+                    "📄 Browse: scan a MissAV listing URL\n"
+                    "🤖 Autopilot: sequential or parallel processing\n"
+                    "📊 Status: runtime and job counters\n"
+                    "⚙️ Settings: delivery, quality and worker limits\n"
+                    "📡 Channels: configure Telegram and FileNext destinations\n"
+                    "🛠 Jobs: cancel active work or stop Autopilot",
+                    parse_mode="HTML", reply_markup=main_menu_markup(),
+                )
+                return
+            await query.answer("Unknown menu option.", show_alert=True)
+            return
         if data == "fkeys:set":
             if not is_allowed_user(query.from_user.id if query.from_user else None, settings):
                 await query.answer("Access denied.", show_alert=True)
